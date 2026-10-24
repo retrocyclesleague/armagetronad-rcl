@@ -512,6 +512,135 @@ namespace uRclTheme
         glShadeModel( shading );
     }
 
+    namespace
+    {
+        // sRGB to linear light and back
+        REAL ToLinear( REAL c )
+        {
+            return c <= .04045f ? c / 12.92f : powf( ( c + .055f ) / 1.055f, 2.4f );
+        }
+        REAL ToGamma( REAL c )
+        {
+            return c <= .0031308f ? c * 12.92f : 1.055f * powf( c, 1 / 2.4f ) - .055f;
+        }
+
+        // WCAG's relative luminance and contrast ratio
+        REAL RelativeLuminance( Color const & c )
+        {
+            return .2126f * ToLinear( c.r ) + .7152f * ToLinear( c.g ) + .0722f * ToLinear( c.b );
+        }
+        REAL Contrast( REAL a, REAL b )
+        {
+            return ( std::max( a, b ) + .05f ) / ( std::min( a, b ) + .05f );
+        }
+
+        // OKLab (Ottosson), from and to sRGB
+        void ToOklab( Color const & c, REAL & L, REAL & A, REAL & B )
+        {
+            REAL const r = ToLinear( c.r ), g = ToLinear( c.g ), b = ToLinear( c.b );
+            REAL const l = cbrtf( .4122214708f * r + .5363325363f * g + .0514459929f * b );
+            REAL const m = cbrtf( .2119034982f * r + .6806995451f * g + .1073969566f * b );
+            REAL const s = cbrtf( .0883024619f * r + .2817188376f * g + .6299787005f * b );
+            L = .2104542553f * l + .7936177850f * m - .0040720468f * s;
+            A = 1.9779984951f * l - 2.4285922050f * m + .4505937099f * s;
+            B = .0259040371f * l + .7827717662f * m - .8086757660f * s;
+        }
+        // false when the colour is outside what sRGB can show
+        bool FromOklab( REAL L, REAL A, REAL B, Color & out )
+        {
+            REAL const l_ = L + .3963377774f * A + .2158037573f * B;
+            REAL const m_ = L - .1055613458f * A - .0638541728f * B;
+            REAL const s_ = L - .0894841775f * A - 1.2914855480f * B;
+            REAL const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+            REAL const r = 4.0767416621f * l - 3.3077115913f * m + .2309699292f * s;
+            REAL const g = -1.2684380046f * l + 2.6097574011f * m - .3413193965f * s;
+            REAL const b = -.0041960863f * l - .7034186147f * m + 1.7076147010f * s;
+            REAL const slack = 1E-4f;
+            if ( r < -slack || g < -slack || b < -slack || r > 1 + slack || g > 1 + slack || b > 1 + slack )
+                return false;
+            out.r = ToGamma( std::max( REAL( 0 ), std::min( REAL( 1 ), r ) ) );
+            out.g = ToGamma( std::max( REAL( 0 ), std::min( REAL( 1 ), g ) ) );
+            out.b = ToGamma( std::max( REAL( 0 ), std::min( REAL( 1 ), b ) ) );
+            return true;
+        }
+    }
+
+    Color ReadableColour( Color const & color, Color const & background, REAL minContrast )
+    {
+        REAL const behind = RelativeLuminance( background );
+        if ( Contrast( RelativeLuminance( color ), behind ) >= minContrast )
+            return color;
+
+        // lighter on a dark surface, darker on a pale one
+        bool const lighter = behind < .18f;
+        REAL L, A, B;
+        ToOklab( color, L, A, B );
+        REAL const chroma = sqrtf( A * A + B * B );
+        REAL const hueA = chroma > 1E-5f ? A / chroma : 0, hueB = chroma > 1E-5f ? B / chroma : 0;
+
+        Color best = { lighter ? REAL( 1 ) : REAL( 0 ), lighter ? REAL( 1 ) : REAL( 0 ), lighter ? REAL( 1 ) : REAL( 0 ) };
+        for ( int step = 1; step <= 100; ++step )
+        {
+            REAL const l = lighter ? L + ( 1 - L ) * step / 100 : L * ( 1 - REAL( step ) / 100 );
+            // the most of the chroma this lightness can show in this hue
+            REAL lo = 0, hi = chroma;
+            Color shown;
+            if ( !FromOklab( l, hueA * hi, hueB * hi, shown ) )
+            {
+                for ( int k = 0; k < 16; ++k )
+                {
+                    REAL const mid = ( lo + hi ) * .5f;
+                    Color test;
+                    if ( FromOklab( l, hueA * mid, hueB * mid, test ) )
+                        lo = mid;
+                    else
+                        hi = mid;
+                }
+                if ( !FromOklab( l, hueA * lo, hueB * lo, shown ) )
+                    continue;
+            }
+            if ( Contrast( RelativeLuminance( shown ), behind ) >= minContrast )
+            {
+                best = shown;
+                break;
+            }
+        }
+        return best;
+    }
+
+    tString ReadableOn( tString const & text, Color const & background, REAL minContrast )
+    {
+        tString out;
+        int const length = text.Len() - 1;
+        for ( int i = 0; i < length; )
+        {
+            int digits[6];
+            bool code = i + 8 <= length && text[i] == '0' && text[i+1] == 'x';
+            for ( int d = 0; code && d < 6; ++d )
+                code = ( digits[d] = HexDigit( text[i+2+d] ) ) >= 0;
+            if ( !code )
+            {
+                out << text[i++];
+                continue;
+            }
+
+            Color c = { ( digits[0] * 16 + digits[1] ) / 255.0f, ( digits[2] * 16 + digits[3] ) / 255.0f,
+                        ( digits[4] * 16 + digits[5] ) / 255.0f };
+            c = ReadableColour( c, background, minContrast );
+
+            static char const hex[] = "0123456789abcdef";
+            out << "0x";
+            REAL const parts[3] = { c.r, c.g, c.b };
+            for ( int k = 0; k < 3; ++k )
+            {
+                int const value = static_cast< int >( parts[k] * 255 + .5f );
+                out << hex[ ( value >> 4 ) & 15 ] << hex[ value & 15 ];
+            }
+            i += 8;
+        }
+        return out;
+    }
+
     // ---------------------------------------------------------------- text
 
     REAL TextWidth( char const * text, REAL sizePx, int weight, REAL tracking )
@@ -1088,6 +1217,8 @@ namespace uRclTheme
 
     void FillRect( REAL, REAL, REAL, REAL, Color const &, REAL, REAL ) {}
     void Dot( REAL, REAL, REAL, Color const &, REAL ) {}
+    tString ReadableOn( tString const & text, Color const &, REAL ) { return text; }
+    Color ReadableColour( Color const & color, Color const &, REAL ) { return color; }
     void FrameRect( REAL, REAL, REAL, REAL, int, Color const &, REAL ) {}
     void Text( REAL, REAL, REAL, int, Color const &, REAL, char const *, int, REAL, REAL ) {}
     REAL TextWidth( char const *, REAL, int, REAL ) { return 0; }

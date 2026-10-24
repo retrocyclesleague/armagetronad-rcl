@@ -131,6 +131,23 @@ static tConfItem< bool > sg_browserRclOnlyConf( "SERVER_BROWSER_RCL_ONLY", sg_br
 // only the servers in the player's own history, their favourites first
 static bool sg_browserYours = false;
 static tConfItem< bool > sg_browserYoursConf( "SERVER_BROWSER_YOURS", sg_browserYours );
+// server and player names in the colours they were given; off, plain
+static bool sg_browserNameColours = true;
+static tConfItem< bool > sg_browserNameColoursConf( "SERVER_BROWSER_NAME_COLORS", sg_browserNameColours );
+
+// The stock switches, for the classic list and kept by this one too: no
+// colours at all in server names (settings.cfg sets it to 0), or none of the
+// dark ones (colour codes tColor::IsDark finds are dropped).
+static bool sg_filterServernameColorStrings = true;
+static tSettingItem< bool > removeServerNameColors("FILTER_COLOR_SERVER_NAMES", sg_filterServernameColorStrings);
+static bool sg_filterServernameDarkColorStrings = true;
+static tSettingItem< bool > removeServerNameDarkColors("FILTER_DARK_COLOR_SERVER_NAMES", sg_filterServernameDarkColorStrings);
+
+// whether this list shows names in their colours
+static bool sg_BrowserNameColours()
+{
+    return sg_browserNameColours && !sg_filterServernameColorStrings;
+}
 
 // the filter counts only while there is a history to filter by
 static bool sg_BrowserYours()
@@ -472,6 +489,9 @@ void gServerMenu::Changed( int chip )
             return;
         sg_browserYours = !sg_browserYours;
         break;
+    case 8:
+        sg_browserNameColours = !sg_browserNameColours;
+        break;
     case 5:
         sg_browserView = gBrowserView_Cards;
         break;
@@ -572,6 +592,10 @@ void gServerMenu::HandleEvent( SDL_Event event )
         case(SDLK_y):
             if ( searching ) break;
             Changed( 7 );
+            return;
+        case(SDLK_c):
+            if ( searching ) break;
+            Changed( 8 );
             return;
 		case(SDLK_m):
             if( searching ) break;
@@ -1102,85 +1126,127 @@ int sg_HexDigit( char c )
     return -1;
 }
 
-// The colours a server wrote its name in, in the order they first colour a
-// letter: the flag down the left of its row. Dark ones are lifted so they
-// show on the page.
-int sg_NameColours( tString const & raw, uRclTheme::Color * out, int room )
+// Text from a server as the font has it. The game draws Latin-1 (and the
+// Windows additions to it, such as the bullet and the ellipsis); a server or
+// a player that sends UTF-8 would come out as two or three wrong letters a
+// character. Text that is all valid UTF-8 with something beyond ASCII in it is
+// taken as UTF-8 and turned into those letters, a look-alike where there is
+// none (approximately to ~); anything else is Latin-1 already and stays.
+unsigned char sg_Latin1Of( unsigned int code )
 {
-    char const * const s = raw;
-    int const length = int( strlen( s ) );
-    enum { most = 8 };
-    uRclTheme::Color seen[ most ];
-    int letters[ most ];
-    int count = 0, current = -1;
-
-    for ( int i = 0; i < length; )
+    if ( code < 0x80 || ( code >= 0xA0 && code <= 0xFF ) )
+        return static_cast< unsigned char >( code );
+    struct Pair { unsigned int code; unsigned char byte; };
+    static Pair const windows[] =
     {
-        if ( s[i] == '0' && i + 7 < length && s[i+1] == 'x' )
-        {
-            int v[6];
-            bool hex = true;
-            for ( int k = 0; k < 6 && hex; ++k )
-            {
-                v[k] = sg_HexDigit( s[ i + 2 + k ] );
-                hex = v[k] >= 0;
-            }
-            if ( hex )
-            {
-                uRclTheme::Color c = { ( v[0] * 16 + v[1] ) / 255.0f, ( v[2] * 16 + v[3] ) / 255.0f, ( v[4] * 16 + v[5] ) / 255.0f };
-                current = -1;
-                for ( int k = 0; k < count; ++k )
-                    if ( fabs( seen[k].r - c.r ) + fabs( seen[k].g - c.g ) + fabs( seen[k].b - c.b ) < .06f )
-                        current = k;
-                if ( current < 0 && count < most )
-                {
-                    seen[ count ] = c;
-                    letters[ count ] = 0;
-                    current = count++;
-                }
-                i += 8;
-                continue;
-            }
-            if ( strncmp( s + i, "0xRESETT", 8 ) == 0 )
-            {
-                current = -1;
-                i += 8;
-                continue;
-            }
-        }
-        if ( current >= 0 && s[i] != ' ' && s[i] != '|' && s[i] != '-' )
-            ++letters[ current ];
-        ++i;
+        { 0x20AC, 0x80 }, { 0x201A, 0x82 }, { 0x201E, 0x84 }, { 0x2026, 0x85 }, { 0x2020, 0x86 }, { 0x2021, 0x87 },
+        { 0x02C6, 0x88 }, { 0x2030, 0x89 }, { 0x2039, 0x8B }, { 0x0152, 0x8C }, { 0x2018, 0x91 }, { 0x2019, 0x92 },
+        { 0x201C, 0x93 }, { 0x201D, 0x94 }, { 0x2022, 0x95 }, { 0x2013, 0x96 }, { 0x2014, 0x97 }, { 0x02DC, 0x98 },
+        { 0x2122, 0x99 }, { 0x203A, 0x9B }, { 0x0153, 0x9C },
+        // look-alikes
+        { 0x2248, '~' }, { 0x223C, '~' }, { 0x2260, '=' }, { 0x2264, '<' }, { 0x2265, '>' }, { 0x2212, '-' },
+        { 0x2010, '-' }, { 0x2011, '-' }, { 0x2012, '-' }, { 0x2015, 0x97 }, { 0x2032, '\'' }, { 0x2033, '"' },
+        { 0x2605, '*' }, { 0x2606, '*' }, { 0x2736, '*' }, { 0x2022, 0x95 }, { 0x25CF, 0x95 }, { 0x2219, 0xB7 },
+        { 0x2502, '|' }, { 0x2503, '|' }, { 0x2190, '<' }, { 0x2192, '>' }, { 0x00A0, ' ' }
+    };
+    for ( size_t i = 0; i < sizeof( windows ) / sizeof( windows[0] ); ++i )
+        if ( windows[i].code == code )
+            return windows[i].byte;
+    return 0;   // nothing like it: left out, rather than a question mark
+}
+
+tString sg_Latin1( tString const & raw )
+{
+    unsigned char const * const s = reinterpret_cast< unsigned char const * >( static_cast< char const * >( raw ) );
+    bool beyond = false;
+    for ( unsigned char const * c = s; *c; )
+    {
+        int n = *c < 0x80 ? 1 : ( *c >> 5 ) == 6 ? 2 : ( *c >> 4 ) == 14 ? 3 : ( *c >> 3 ) == 30 ? 4 : 0;
+        if ( n == 0 || ( n == 2 && *c < 0xC2 ) )
+            return raw;
+        for ( int k = 1; k < n; ++k )
+            if ( ( c[k] & 0xC0 ) != 0x80 )
+                return raw;
+        beyond |= n > 1;
+        c += n;
     }
+    if ( !beyond )
+        return raw;
 
-    int n = 0;
-    for ( int k = 0; k < count && n < room; ++k )
+    tString out;
+    for ( unsigned char const * c = s; *c; )
     {
-        if ( letters[k] <= 0 )
+        unsigned int code = *c;
+        int n = 1;
+        if ( *c >= 0xF0 )      { code = *c & 0x07; n = 4; }
+        else if ( *c >= 0xE0 ) { code = *c & 0x0F; n = 3; }
+        else if ( *c >= 0xC0 ) { code = *c & 0x1F; n = 2; }
+        for ( int k = 1; k < n; ++k )
+            code = ( code << 6 ) | ( c[k] & 0x3F );
+        c += n;
+        unsigned char const byte = sg_Latin1Of( code );
+        if ( byte )
+            out << static_cast< char >( byte );
+    }
+    return out;
+}
+
+// A name as the list draws it: Latin-1, and its colour codes kept while the
+// list shows colours (the dark ones dropped when the stock switch asks). How
+// light each run is drawn is the drawing's business (uRclTheme::ReadableOn,
+// against what is behind it); a name with no colour of its own takes the
+// row's.
+tString sg_BrowserName( tString const & raw, bool dropDark )
+{
+    tString text = sg_Latin1( raw );
+    if ( !sg_BrowserNameColours() )
+        text = tColoredString::RemoveColors( text, false );
+    else if ( dropDark )
+        text = tColoredString::RemoveColors( text, true );
+
+    // without the spaces before its first letter and after its last, which
+    // would set it off from the names above and below it; colour codes stay
+    tString trimmed;
+    char const * c = text;
+    bool started = false;
+    int lastLetter = -1;
+    while ( *c )
+    {
+        if ( c[0] == '0' && c[1] == 'x' && strlen( c ) >= 8 )
+        {
+            for ( int k = 0; k < 8; ++k )
+                trimmed << c[k];
+            c += 8;
             continue;
-        uRclTheme::Color c = seen[k];
-        REAL const light = .299f * c.r + .587f * c.g + .114f * c.b;
-        if ( light < .32f )
-        {
-            REAL const lift = ( .32f - light ) / ( 1 - light );
-            c.r += ( 1 - c.r ) * lift;
-            c.g += ( 1 - c.g ) * lift;
-            c.b += ( 1 - c.b ) * lift;
         }
-        out[ n++ ] = c;
+        if ( *c != ' ' || started )
+        {
+            trimmed << *c;
+            if ( *c != ' ' )
+            {
+                started = true;
+                lastLetter = trimmed.Len() - 2;
+            }
+        }
+        ++c;
     }
-    return n;
+    if ( lastLetter < 0 )
+        return trimmed;
+    // after the last letter, only colour codes are kept (they colour nothing)
+    tString out;
+    for ( int i = 0; i <= lastLetter; ++i )
+        out << trimmed[i];
+    return out;
 }
 
 //! everything a row shows of a server
 struct gBrowserFacts
 {
-    tString name, who, state, ping, count, most;
+    tString name, who;          // with their colour codes, as sg_BrowserName leaves them
+    tString state, ping, count, most;
     int users, maxUsers, pingMs;
     bool rcl;
     tString kind, mode, region;
-    uRclTheme::Color colours[4];
-    int colourCount;
 };
 
 void sg_BrowserFacts( gServerInfo * server, bool favorite, gBrowserFacts & f )
@@ -1192,9 +1258,9 @@ void sg_BrowserFacts( gServerInfo * server, bool favorite, gBrowserFacts & f )
     if ( p > 9999 ) p = 9999;
     f.pingMs = p;
 
-    f.name << tColoredString::RemoveColors( server->GetName(), false );
+    f.name << sg_BrowserName( server->GetName(), sg_filterServernameDarkColorStrings );
     if ( favorite )
-        f.name << "  \xb7  bookmarked";
+        f.name << "0xRESETT  \xb7  bookmarked";
 
     if ( server->Polling() )
         f.state << tOutput( "$network_master_polling" );
@@ -1216,17 +1282,24 @@ void sg_BrowserFacts( gServerInfo * server, bool favorite, gBrowserFacts & f )
         f.ping << p << " ms";
     f.count << f.users;
     f.most << "/ " << f.maxUsers;
-    if ( server->UserNamesOneLine().Len() > 2 )
-        f.who << tColoredString::RemoveColors( server->UserNamesOneLine(), false );
+    // who is on: their names one after the other, each in its own colours,
+    // what is between them in the line's
+    char const * names = server->UserNames();
+    while ( names && *names )
+    {
+        tString one;
+        while ( *names && *names != '\n' )
+            one << *names++;
+        if ( *names == '\n' )
+            ++names;
+        if ( one.Len() <= 1 )
+            continue;
+        if ( f.who.Len() > 1 )
+            f.who << "0xRESETT, ";
+        f.who << sg_BrowserName( one, false );
+    }
 
     f.rcl = sg_RclServerFacts( server->GetConnectionName(), server->GetPort(), f.kind, f.mode, f.region );
-    f.colourCount = sg_NameColours( server->GetName(), f.colours, 4 );
-    if ( f.colourCount == 0 )
-    {
-        // a name in no colour of its own: the league's lime for its servers, a quiet grey for the rest
-        f.colours[0] = f.rcl ? uRclTheme::accent : uRclTheme::borderStrong;
-        f.colourCount = 1;
-    }
 }
 
 // a small outlined word; the league's own is filled. Returns where the next one starts.
@@ -1263,14 +1336,6 @@ REAL sg_BrowserTags( REAL x, REAL y, gBrowserFacts const & f, REAL alpha )
     return x;
 }
 
-// the server's colours as a flag: a narrow upright band in as many parts
-void sg_BrowserFlag( REAL left, REAL top, REAL right, REAL bottom, gBrowserFacts const & f, REAL alpha )
-{
-    REAL const part = ( top - bottom ) / f.colourCount;
-    for ( int i = 0; i < f.colourCount; ++i )
-        uRclTheme::FillRect( left, top - part * i, right, top - part * ( i + 1 ), f.colours[i], alpha,
-                             f.colourCount == 1 ? 2 : 0 );
-}
 
 // how full, as a track with its filled part
 void sg_BrowserBar( REAL left, REAL right, REAL y, gBrowserFacts const & f, REAL alpha )
@@ -1350,16 +1415,16 @@ void gServerMenu::RenderServer( int index, gServerInfo * server, bool favorite, 
 
     if ( slot.cell == gBrowserCell_Card )
     {
-        uRclTheme::FillRect( l, top, r, bottom, selected ? uRclTheme::surfaceRaised : sg_cardColor, alpha, 6 );
+        uRclTheme::Color const & behind = selected ? uRclTheme::surfaceRaised : sg_cardColor;
+        uRclTheme::FillRect( l, top, r, bottom, behind, alpha, 6 );
         if ( selected )
             uRclTheme::FrameRect( l, top, r, bottom, 2, uRclTheme::accent, alpha );
-        sg_BrowserFlag( l + uRclTheme::W( 10 ), top - uRclTheme::H( 12 ), l + uRclTheme::W( 14 ), bottom + uRclTheme::H( 12 ), f, alpha );
 
-        REAL const textLeft = l + uRclTheme::W( 26 );
+        REAL const textLeft = l + uRclTheme::W( 22 );
         REAL const textRight = r - uRclTheme::W( 14 );
         REAL const nameY = top - uRclTheme::H( 22 );
         REAL const pingLeft = sg_BrowserPing( textRight, nameY, f, 13, uRclTheme::textSecondary, alpha );
-        uRclTheme::Text( textLeft, nameY, 16, 500, uRclTheme::textPrimary, alpha, f.name, -1,
+        uRclTheme::Text( textLeft, nameY, 16, 500, uRclTheme::textPrimary, alpha, uRclTheme::ReadableOn( f.name, behind ), -1,
                          pingLeft - uRclTheme::W( 12 ) - textLeft );
 
         sg_BrowserTags( textLeft, top - uRclTheme::H( 47 ), f, alpha );
@@ -1381,21 +1446,22 @@ void gServerMenu::RenderServer( int index, gServerInfo * server, bool favorite, 
             if ( f.state.Len() > 1 )
                 uRclTheme::Text( whoLeft, lineY - uRclTheme::H( 2 ), 12.5f, 500, uRclTheme::textSecondary, alpha, f.state, -1, textRight - whoLeft );
             else if ( f.who.Len() > 1 && textRight - whoLeft > uRclTheme::W( 40 ) )
-                uRclTheme::Text( whoLeft, lineY - uRclTheme::H( 2 ), 12.5f, 400, sg_quietText, alpha, f.who, -1, textRight - whoLeft );
+                uRclTheme::Text( whoLeft, lineY - uRclTheme::H( 2 ), 12.5f, 400, uRclTheme::textSecondary, alpha,
+                                 uRclTheme::ReadableOn( f.who, behind ), -1, textRight - whoLeft );
         }
         return;
     }
 
     // one line: an empty server in the cards view, or any server in the list
     bool const compact = slot.cell == gBrowserCell_Compact;
+    uRclTheme::Color const & behind = selected ? uRclTheme::surfaceSelected : uRclTheme::surface;
     if ( selected )
     {
         uRclTheme::FillRect( l, top - uRclTheme::H( 1 ), r, bottom + uRclTheme::H( 1 ), uRclTheme::surfaceSelected, alpha, 4 );
         uRclTheme::FillRect( l, top - uRclTheme::H( 1 ), l + uRclTheme::W( 3 ), bottom + uRclTheme::H( 1 ), uRclTheme::accent, alpha );
     }
-    sg_BrowserFlag( l + uRclTheme::W( 10 ), top - uRclTheme::H( 7 ), l + uRclTheme::W( 13 ), bottom + uRclTheme::H( 7 ), f, alpha );
 
-    REAL const textLeft = l + uRclTheme::W( 24 );
+    REAL const textLeft = l + uRclTheme::W( 14 );
     REAL const textRight = r - uRclTheme::W( 14 );
     bool const quiet = f.users <= 0;
     uRclTheme::Color const & nameColor = quiet && !selected ? uRclTheme::textSecondary : uRclTheme::textPrimary;
@@ -1410,7 +1476,7 @@ void gServerMenu::RenderServer( int index, gServerInfo * server, bool favorite, 
         REAL x = textLeft;
         if ( f.rcl )
             x = sg_BrowserTag( x, y, "rcl", true, alpha ) + uRclTheme::W( 2 );
-        uRclTheme::Text( x, y, 14, 400, nameColor, alpha, f.name, -1, pingLeft - uRclTheme::W( 12 ) - x );
+        uRclTheme::Text( x, y, 14, 400, nameColor, alpha, uRclTheme::ReadableOn( f.name, behind ), -1, pingLeft - uRclTheme::W( 12 ) - x );
         return;
     }
 
@@ -1436,11 +1502,11 @@ void gServerMenu::RenderServer( int index, gServerInfo * server, bool favorite, 
             sg_BrowserBar( barLeft, barRight, y, f, alpha );
     }
     if ( f.who.Len() > 1 && whoRight - whoLeft > uRclTheme::W( 60 ) )
-        uRclTheme::Text( whoLeft, y, 12.5f, 400, sg_quietText, alpha, f.who, -1, whoRight - whoLeft );
+        uRclTheme::Text( whoLeft, y, 12.5f, 400, uRclTheme::textSecondary, alpha, uRclTheme::ReadableOn( f.who, behind ), -1, whoRight - whoLeft );
 
     REAL const nameRoom = whoLeft - uRclTheme::W( 16 ) - textLeft;
     REAL const nameWidth = std::min( nameRoom, uRclTheme::TextWidth( f.name, 15, 500 ) );
-    uRclTheme::Text( textLeft, y, 15, 500, nameColor, alpha, f.name, -1, nameRoom );
+    uRclTheme::Text( textLeft, y, 15, 500, nameColor, alpha, uRclTheme::ReadableOn( f.name, behind ), -1, nameRoom );
     if ( f.rcl && nameRoom - nameWidth > uRclTheme::W( 60 ) )
         sg_BrowserTags( textLeft + nameWidth + uRclTheme::W( 12 ), y, f, alpha );
 }
@@ -1493,6 +1559,8 @@ void gServerMenu::RenderChips( REAL y, REAL alpha )
     x = sg_BrowserChip( x, y, "hide empty", sg_browserHideEmpty, 4, alpha, false );
     if ( gServerHistory::On() )
         x = sg_BrowserChip( x, y, "yours", sg_browserYours, 7, alpha, false );
+    x += uRclTheme::W( 18 );
+    x = sg_BrowserChip( x, y, "colours", sg_BrowserNameColours(), 8, alpha, false );
 
     // the view, from the right edge
     REAL right = uRclTheme::RowRight() - uRclTheme::W( 14 );
@@ -1677,7 +1745,7 @@ void gServerMenu::RenderDetails( gServerInfo *server, REAL alpha )
 
     tString players;
     if ( server->UserNamesOneLine().Len() > 2 )
-        players << server->UserNamesOneLine();
+        players << uRclTheme::ReadableOn( sg_BrowserName( server->UserNamesOneLine(), false ), uRclTheme::surface );
     else
         players << tOutput( "$network_master_players_empty" );
 
@@ -1687,7 +1755,7 @@ void gServerMenu::RenderDetails( gServerInfo *server, REAL alpha )
         endpoint << "  \xb7  " << server->Url();
 
     tString options;
-    options << server->Options();
+    options << uRclTheme::ReadableOn( sg_BrowserName( server->Options(), false ), uRclTheme::surface );
 
     // three lines about the selected server, between the list and the hints
     REAL const labelX = uRclTheme::LabelX();
@@ -1707,10 +1775,6 @@ void gServerMenu::RenderDetails( gServerInfo *server, REAL alpha )
 }
 
 #endif /* DEDICATED */
-static bool sg_filterServernameColorStrings = true;
-static tSettingItem< bool > removeServerNameColors("FILTER_COLOR_SERVER_NAMES", sg_filterServernameColorStrings);
-static bool sg_filterServernameDarkColorStrings = true;
-static tSettingItem< bool > removeServerNameDarkColors("FILTER_DARK_COLOR_SERVER_NAMES", sg_filterServernameDarkColorStrings);
 
 void gServerMenuItem::Render(REAL x,REAL y,REAL alpha, bool selected)
 {

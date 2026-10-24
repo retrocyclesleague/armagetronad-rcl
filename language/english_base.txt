@@ -4381,6 +4381,7 @@ server_browser_rcl_only_help           Shows only the league's own servers in th
 server_history_help                    Keeps a list of the servers you play on and offers your favourites in the main menu, with who is on them now. The list stays on this PC (var/server-history.txt) and is never sent anywhere. 0 stops recording and hides those rows.
 server_history_clear_help              Forgets every server in your server history and removes var/server-history.txt.
 server_browser_yours_help              Shows only the servers in your server history in the server browser, your favourites first. Y switches it there.
+server_browser_name_colors_help        Server and player names in the server browser in the colours they were given, each made light enough to read; C switches it there. Off: plain names.
 server_history_cleared                 Your server history is cleared.\n
 rcl_shadow_soft_help                   In the open arena, shadows that are darkest at a wall's foot and thin out softly, with a dark band where the wall meets the floor. Off draws the flat shadows of before.
 rcl_cycle_model_help                   How the open arena draws cycles: 0 as arrows, 1 as light cycles: a dark faceted body on two wheels, with rims, a chevron and a spine of light in the bike's colour, 2 as the new light cycle with the new renderer's shading (the default).

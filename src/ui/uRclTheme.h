@@ -113,6 +113,15 @@ namespace uRclTheme
     //! a name disappears into a dark surface. 0 is black, 1 is white.
     tString ReadableColors( tString const & text, REAL minLuminance );
 
+    //! The same idea against a known background: every colour code in text
+    //! whose contrast with it is under minContrast (WCAG's ratio) is moved in
+    //! lightness only (OKLab), keeping its hue and as much of its chroma as
+    //! the screen can show, until it reads: a dark blue becomes a lighter
+    //! blue, not grey; a near white on a pale surface becomes darker.
+    tString ReadableOn( tString const & text, Color const & background, REAL minContrast = 4.5f );
+    //! one colour, as ReadableOn does to a colour code
+    Color ReadableColour( Color const & color, Color const & background, REAL minContrast = 4.5f );
+
     // ---- text ----
     //! One line of text. x is its left edge, centre or right edge for align
     //! -1, 0 or 1; y is its vertical centre. With a positive maxWidth, text
