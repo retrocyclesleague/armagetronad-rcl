@@ -763,7 +763,10 @@ bool rPost::BeginScene()
     if ( !sr_Ready() )
         return false;
 
-    glGetIntegerv( GL_VIEWPORT, sr_post.viewport );
+    {
+        rCPUTimer::Scope probe( rCPUTimer::Stage_Probe );
+        glGetIntegerv( GL_VIEWPORT, sr_post.viewport );
+    }
     if ( sr_post.viewport[2] <= 0 || sr_post.viewport[3] <= 0 )
         return false;
     sr_post.previous = rFramebuffer::Current();
@@ -808,8 +811,12 @@ void rPost::EndScene()
         return;
     sr_post.redirected = false;
     RenderEnd();
-    sr_Composite();
+    {
+        rCPUTimer::Scope stage( rCPUTimer::Stage_Post );
+        sr_Composite();
+    }
 
+    rCPUTimer::Scope stage( rCPUTimer::Stage_Hud );
     std::vector< void ( * )() > after;
     after.swap( sr_afterScene );
     for ( size_t i = 0; i < after.size(); ++i )

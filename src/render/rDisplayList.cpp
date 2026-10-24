@@ -36,6 +36,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 #include "rRender.h"
+#include "rGPUTimer.h"
 
 #ifdef LIST_STATS
 class rListCounter
@@ -265,6 +266,7 @@ void rDisplayListFiller::Start( bool respectBlacklist )
             tASSERT( list_.list_ );
         }
         glNewList(list_.list_, sr_useDisplayLists == rDisplayList_CAC ? GL_COMPILE : GL_COMPILE_AND_EXECUTE );
+        rCPUTimer::Add( rCPUTimer::Count_Lists );
         list_.filling_ = true;
         sr_currentFiller = this;
     }

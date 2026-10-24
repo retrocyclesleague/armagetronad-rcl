@@ -1194,7 +1194,10 @@ bool sg_RenderCycleMesh( gCycleMeshPose const & pose, REAL r, REAL g, REAL b, bo
         glGetIntegerv( GL_VIEWPORT, viewport );
     }
     GLfloat view[16];
-    glGetFloatv( GL_MODELVIEW_MATRIX, view );
+    {
+        rCPUTimer::Scope probe( rCPUTimer::Stage_Probe );
+        glGetFloatv( GL_MODELVIEW_MATRIX, view );
+    }
 
     // The model in the light cycle's frame: scaled to its length, its nose at
     // the light cycle's nose, so its tail is where the wall leaves.
@@ -1270,6 +1273,7 @@ bool sg_RenderCycleMesh( gCycleMeshPose const & pose, REAL r, REAL g, REAL b, bo
         *pose.level = level;
     gLod const & lod = sg_mesh.lods[ level ];
     sg_CountDrawn( level, pixels );
+    rCPUTimer::Add( rCPUTimer::Count_Bikes );
 
     float place[16], size[16], to[16], local[16];
     Translation( place, sg_nose, 0, 0 );

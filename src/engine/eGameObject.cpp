@@ -40,6 +40,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nConfig.h"
 #include "eTeam.h"
 #include "../tron/gCycle.h"
+#ifndef DEDICATED
+#include "rGPUTimer.h"
+#endif
 
 #include <map>
 
@@ -886,10 +889,22 @@ void eGameObject::s_Timestep(eGrid *grid, REAL currentTime, REAL minTimestep)
 #endif
 
     // simulate game objects
+#ifndef DEDICATED
+    rCPUTimer::Scope stage( rCPUTimer::Stage_SimObjects );
+    bool const probe = rCPUTimer::Enabled();
+#endif
     for(int i=grid->gameObjects.Len()-1;i>=0;i--)
     {
         eGameObject * c = grid->gameObjects(i);
+#ifndef DEDICATED
+        long long const before = probe ? rCPUTimer::Now() : 0;
+        bool const cycle = probe && dynamic_cast< gCycle * >( c );
+#endif
         TimestepThisWrapper( grid, currentTime, c, minTimestep );
+#ifndef DEDICATED
+        if ( probe )
+            rCPUTimer::ObjectStep( ( rCPUTimer::Now() - before ) * 1E-3, cycle );
+#endif
     }
 
 #ifdef DEBUG

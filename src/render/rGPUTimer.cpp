@@ -31,6 +31,13 @@ of the License, or (at your option) any later version.
 #include <string>
 #include <vector>
 
+#include <cstring>
+
+#ifdef WIN32
+#include <windows.h>
+#include <dwmapi.h>
+#endif
+
 namespace
 {
     // a frame's answers are read this many frames later at the earliest;
@@ -205,7 +212,15 @@ void rGPUTimer::Want( bool want )
 
 bool rGPUTimer::Enabled()
 {
-    return rGLExt::TimerQueries() && ( sr_renderStats > 0 || sr_FrameLogOn() || sr_gpuTimerWanted );
+    // RCL_FRAME_GPU=0: a logged run without the queries, whose own cost
+    // (two calls at every pass's start and end) is then left out
+    static int logged = -1;
+    if ( logged < 0 )
+    {
+        char const * const gpu = getenv( "RCL_FRAME_GPU" );
+        logged = sr_FrameLogOn() && !( gpu && gpu[0] == '0' ) ? 1 : 0;
+    }
+    return rGLExt::TimerQueries() && ( sr_renderStats > 0 || logged > 0 || sr_gpuTimerWanted );
 }
 
 double rGPUTimer::FrameMs()
@@ -429,6 +444,403 @@ void rGPUTimer::Forget()
     sr_active = -1;
     sr_waitingCount = 0;
     sr_next = 0;
+}
+
+// ---- the CPU's stages ----
+
+namespace
+{
+    double sr_cpuMs[ rCPUTimer::Stage_Count ];          // this frame so far
+    double sr_cpuLastMs[ rCPUTimer::Stage_Count ];      // the frame that ended
+    double sr_mirrorMs = 0, sr_mirrorLastMs = 0;
+    int sr_counts[ rCPUTimer::Count_Count ], sr_countsLast[ rCPUTimer::Count_Count ];
+    int sr_stack[16];
+    int sr_depth = 0;
+    long long sr_mark = 0, sr_mirrorStart = 0;
+    int sr_mirrorDepth = 0;
+    bool sr_cpuHave = false;
+    double sr_objectMax = 0, sr_objectMaxLast = 0;
+    int sr_objectMaxCycle = 0, sr_objectMaxCycleLast = 0;
+
+    void sr_Charge( long long now )
+    {
+        int const stage = sr_depth > 0 ? sr_stack[ sr_depth - 1 ] : rCPUTimer::Stage_Other;
+        sr_cpuMs[ stage ] += ( now - sr_mark ) * 1E-3;
+        sr_mark = now;
+    }
+}
+
+long long rCPUTimer::Now()
+{
+#ifdef WIN32
+    static LARGE_INTEGER frequency = { { 0, 0 } };
+    if ( !frequency.QuadPart )
+        QueryPerformanceFrequency( &frequency );
+    LARGE_INTEGER now;
+    QueryPerformanceCounter( &now );
+    // whole seconds and the rest apart, so nothing overflows
+    long long const f = frequency.QuadPart > 0 ? frequency.QuadPart : 1;
+    return ( now.QuadPart / f ) * 1000000 + ( ( now.QuadPart % f ) * 1000000 ) / f;
+#else
+    return static_cast< long long >( tRealSysTimeFloat() * 1E6 );
+#endif
+}
+
+bool rCPUTimer::Enabled()
+{
+    static int on = -1;
+    if ( on < 0 )
+    {
+        char const * const stages = getenv( "RCL_FRAME_STAGES" );
+        on = sr_FrameLogOn() && !( stages && stages[0] == '0' ) ? 1 : 0;
+    }
+    return on > 0;
+}
+
+char const * rCPUTimer::Name( int stage )
+{
+    static char const * const names[ Stage_Count ] =
+    { "other", "input", "sim", "net", "floor", "rim", "walls", "sheen", "shadows", "bikes", "objects", "post", "hud",
+      "simobj", "simcam", "simplify", "laglog", "probe", "copygrid", "audiolock" };
+    return stage >= 0 && stage < Stage_Count ? names[ stage ] : "?";
+}
+
+void rCPUTimer::Begin( Stage stage )
+{
+    if ( !Enabled() )
+        return;
+    sr_Charge( Now() );
+    if ( sr_depth < 16 )
+        sr_stack[ sr_depth++ ] = stage;
+}
+
+void rCPUTimer::End( Stage stage )
+{
+    if ( !Enabled() )
+        return;
+    sr_Charge( Now() );
+    // the stage and whatever was left open inside it
+    for ( int d = sr_depth - 1; d >= 0; --d )
+        if ( sr_stack[d] == stage )
+        {
+            sr_depth = d;
+            break;
+        }
+}
+
+void rCPUTimer::MirrorBegin()
+{
+    if ( !Enabled() || sr_mirrorDepth++ > 0 )
+        return;
+    sr_mirrorStart = Now();
+}
+
+void rCPUTimer::MirrorEnd()
+{
+    if ( !Enabled() || sr_mirrorDepth <= 0 || --sr_mirrorDepth > 0 )
+        return;
+    sr_mirrorMs += ( Now() - sr_mirrorStart ) * 1E-3;
+}
+
+void rCPUTimer::Add( Counter counter )
+{
+    if ( Enabled() && counter >= 0 && counter < Count_Count )
+        ++sr_counts[ counter ];
+}
+
+void rCPUTimer::ObjectStep( double ms, bool cycle )
+{
+    if ( ms > sr_objectMax )
+    {
+        sr_objectMax = ms;
+        sr_objectMaxCycle = cycle ? 1 : 0;
+    }
+}
+
+void rCPUTimer::FrameEnd()
+{
+    if ( !Enabled() )
+        return;
+    sr_Charge( Now() );
+    sr_objectMaxLast = sr_objectMax;
+    sr_objectMaxCycleLast = sr_objectMaxCycle;
+    sr_objectMax = 0;
+    sr_objectMaxCycle = 0;
+    for ( int s = 0; s < Stage_Count; ++s )
+    {
+        sr_cpuLastMs[s] = sr_cpuMs[s];
+        sr_cpuMs[s] = 0;
+    }
+    for ( int c = 0; c < Count_Count; ++c )
+    {
+        sr_countsLast[c] = sr_counts[c];
+        sr_counts[c] = 0;
+    }
+    sr_mirrorLastMs = sr_mirrorMs;
+    sr_mirrorMs = 0;
+    sr_depth = 0;
+    sr_mirrorDepth = 0;
+    sr_cpuHave = true;
+}
+
+void rCPUTimer::FrameBegin()
+{
+    if ( !Enabled() )
+        return;
+    sr_mark = Now();
+}
+
+void rCPUTimer::Write( FILE * log )
+{
+    if ( !Enabled() || !sr_cpuHave || !log )
+        return;
+    fprintf( log, " cpu" );
+    for ( int s = 0; s < Stage_Count; ++s )
+        fprintf( log, " %s=%.3f", Name( s ), sr_cpuLastMs[s] );
+    fprintf( log, " mirror=%.3f nbikes=%d nevents=%d nlists=%d", sr_mirrorLastMs,
+             sr_countsLast[ Count_Bikes ], sr_countsLast[ Count_Events ], sr_countsLast[ Count_Lists ] );
+    fprintf( log, " objmax=%.3f objmaxcycle=%d", sr_objectMaxLast, sr_objectMaxCycleLast );
+}
+
+// ---- what input waits for ----
+
+namespace
+{
+#ifdef WIN32
+    // the compositor's timing, the desktop's (Windows no longer says it for
+    // one window): the last refresh and the time between two, in microseconds
+    // on the performance counter
+    bool sr_DwmTiming( long long & vblank, long long & period, long long & compose,
+                       unsigned long long & refresh, unsigned long long & frame )
+    {
+        typedef HRESULT ( WINAPI * gTiming )( HWND, DWM_TIMING_INFO * );
+        static gTiming timing = 0;
+        static bool looked = false;
+        if ( !looked )
+        {
+            looked = true;
+            HMODULE const dwm = LoadLibraryA( "dwmapi.dll" );
+            if ( dwm )
+                timing = reinterpret_cast< gTiming >( reinterpret_cast< void * >( GetProcAddress( dwm, "DwmGetCompositionTimingInfo" ) ) );
+        }
+        static LARGE_INTEGER frequency = { { 0, 0 } };
+        if ( !frequency.QuadPart )
+            QueryPerformanceFrequency( &frequency );
+        DWM_TIMING_INFO info;
+        std::memset( &info, 0, sizeof( info ) );
+        info.cbSize = sizeof( info );
+        if ( !timing || frequency.QuadPart <= 0 || !SUCCEEDED( timing( NULL, &info ) ) )
+            return false;
+        long long const f = frequency.QuadPart;
+        vblank = static_cast< long long >( ( info.qpcVBlank / f ) * 1000000 + ( ( info.qpcVBlank % f ) * 1000000 ) / f );
+        period = static_cast< long long >( ( info.qpcRefreshPeriod * 1000000 ) / f );
+        compose = static_cast< long long >( ( info.qpcCompose / f ) * 1000000 + ( ( info.qpcCompose % f ) * 1000000 ) / f );
+        refresh = static_cast< unsigned long long >( info.cRefresh );
+        frame = static_cast< unsigned long long >( info.cFrame );
+        return period > 0;
+    }
+#endif
+    FILE * sr_inputLog = 0;
+    int sr_inputLogOn = -1;
+    int sr_frameSerial = 0;
+    long long sr_beforeSwap = 0;
+
+#ifdef HAVE_GLEW
+    // the frames whose way to the screen is followed: a fence after the swap
+    // says when the GPU was through with it, a time stamp query when exactly
+    struct gFlight
+    {
+        int serial;
+        GLsync fence;
+        GLuint stamp;
+        long long asked, returned, fenceSeen;
+    };
+    int const sr_flights = 8;
+    gFlight sr_flight[ sr_flights ];
+    int sr_flightNext = 0;
+    bool sr_flightInit = false;
+
+    // the GPU's clock against the performance counter, made anew now and then
+    long long sr_gpuOffset = 0;     // performance counter microseconds minus GPU microseconds
+    long long sr_gpuOffsetAt = 0;
+    bool sr_gpuOffsetHave = false;
+
+    bool sr_Fences()
+    {
+        return rGLExt::Loaded() && glFenceSync && glClientWaitSync && glDeleteSync;
+    }
+
+    bool sr_Stamps()
+    {
+        return rGLExt::Loaded() && rGLExt::TimerQueries() && glQueryCounter && glGetQueryObjectui64v && glGetInteger64v;
+    }
+
+    void sr_FlightClear( gFlight & f )
+    {
+        if ( f.fence )
+            glDeleteSync( f.fence );
+        f.fence = 0;
+        f.serial = -1;
+    }
+
+    // what is in of the frames on their way; returns how many are still on it
+    int sr_FlightCollect( long long now )
+    {
+        int pending = 0;
+        for ( int i = 0; i < sr_flights; ++i )
+        {
+            gFlight & f = sr_flight[i];
+            if ( f.serial < 0 )
+                continue;
+            if ( f.fence && !f.fenceSeen )
+            {
+                GLenum const r = glClientWaitSync( f.fence, 0, 0 );
+                if ( r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED )
+                    f.fenceSeen = now;
+            }
+            bool stampIn = !f.stamp;
+            long long done = -1;
+            if ( f.stamp )
+            {
+                GLint available = 0;
+                glGetQueryObjectiv( f.stamp, RGL_QUERY_RESULT_AVAILABLE, &available );
+                if ( available )
+                {
+                    GLuint64 ns = 0;
+                    glGetQueryObjectui64v( f.stamp, RGL_QUERY_RESULT, &ns );
+                    if ( sr_gpuOffsetHave )
+                        done = static_cast< long long >( ns / 1000 ) + sr_gpuOffset;
+                    stampIn = true;
+                }
+            }
+            if ( f.fenceSeen && stampIn )
+            {
+                if ( sr_inputLog )
+                    fprintf( sr_inputLog, "done %d %lld %lld %lld %lld\n", f.serial, f.asked, f.returned, done, f.fenceSeen );
+                sr_FlightClear( f );
+            }
+            else
+                ++pending;
+        }
+        return pending;
+    }
+#endif
+}
+
+bool rInputLog::Enabled()
+{
+    if ( sr_inputLogOn < 0 )
+    {
+        sr_inputLogOn = 0;
+        char const * const name = getenv( "RCL_INPUT_LOG" );
+        if ( name && *name )
+        {
+            sr_inputLog = fopen( name, "w" );
+            sr_inputLogOn = sr_inputLog ? 1 : 0;
+        }
+    }
+    return sr_inputLogOn > 0;
+}
+
+int rInputLog::Frame()
+{
+    return sr_frameSerial;
+}
+
+void rInputLog::Key( int sym, bool down )
+{
+    if ( Enabled() )
+        fprintf( sr_inputLog, "key %lld %d %d %d\n", rCPUTimer::Now(), sr_frameSerial, sym, down ? 1 : 0 );
+}
+
+void rInputLog::Turn( int dir )
+{
+    if ( Enabled() )
+        fprintf( sr_inputLog, "turn %lld %d %d\n", rCPUTimer::Now(), sr_frameSerial, dir );
+}
+
+void rInputLog::TurnSent( int bytes )
+{
+    if ( Enabled() )
+        fprintf( sr_inputLog, "sent %lld %d %d\n", rCPUTimer::Now(), sr_frameSerial, bytes );
+}
+
+void rInputLog::BeforeSwap()
+{
+    if ( !Enabled() )
+        return;
+    sr_beforeSwap = rCPUTimer::Now();
+}
+
+void rInputLog::AfterSwap()
+{
+    if ( !Enabled() )
+        return;
+    long long const now = rCPUTimer::Now();
+    int pending = -1;
+#ifdef HAVE_GLEW
+    if ( !sr_flightInit )
+    {
+        sr_flightInit = true;
+        for ( int i = 0; i < sr_flights; ++i )
+        {
+            sr_flight[i].serial = -1;
+            sr_flight[i].fence = 0;
+            sr_flight[i].stamp = 0;
+        }
+    }
+    if ( sr_Fences() )
+    {
+        // the clock pair, once a second (asking the GPU's time waits for it to answer)
+        if ( sr_Stamps() && ( !sr_gpuOffsetHave || now - sr_gpuOffsetAt > 1000000 ) )
+        {
+            long long const a = rCPUTimer::Now();
+            GLint64 gpu = 0;
+            glGetInteger64v( GL_TIMESTAMP, &gpu );
+            long long const b = rCPUTimer::Now();
+            sr_gpuOffset = ( a + b ) / 2 - static_cast< long long >( gpu / 1000 );
+            sr_gpuOffsetAt = b;
+            sr_gpuOffsetHave = true;
+            fprintf( sr_inputLog, "clock %lld %lld\n", b - a, sr_gpuOffset );
+        }
+
+        pending = sr_FlightCollect( now );
+        gFlight & f = sr_flight[ sr_flightNext ];
+        if ( f.serial >= 0 )
+        {
+            // it never came in: dropped from the count
+            fprintf( sr_inputLog, "lost %d\n", f.serial );
+            sr_FlightClear( f );
+        }
+        sr_flightNext = ( sr_flightNext + 1 ) % sr_flights;
+        f.serial = sr_frameSerial;
+        f.asked = sr_beforeSwap;
+        f.returned = now;
+        f.fenceSeen = 0;
+        f.fence = glFenceSync( GL_SYNC_GPU_COMMANDS_COMPLETE, 0 );
+        if ( sr_Stamps() )
+        {
+            if ( !f.stamp )
+                glGenQueries( 1, &f.stamp );
+            glQueryCounter( f.stamp, GL_TIMESTAMP );
+        }
+    }
+#endif
+    fprintf( sr_inputLog, "swap %d %lld %lld %d\n", sr_frameSerial, sr_beforeSwap, now, pending );
+#ifdef WIN32
+    // where the display's refreshes fall, as the compositor has them (the
+    // whole desktop's: Windows no longer says it for one window)
+    {
+        long long vblank, period, compose;
+        unsigned long long refresh, frame;
+        if ( sr_DwmTiming( vblank, period, compose, refresh, frame ) )
+            fprintf( sr_inputLog, "dwm %lld %lld %llu %lld %llu\n", vblank, period, refresh, compose, frame );
+    }
+#endif
+    ++sr_frameSerial;
+    static int lines = 0;
+    if ( ( ++lines & 255 ) == 0 )
+        fflush( sr_inputLog );
 }
 
 #endif // DEDICATED

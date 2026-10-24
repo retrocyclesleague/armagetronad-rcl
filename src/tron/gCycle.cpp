@@ -71,6 +71,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef DEDICATED
 #define DONTDOIT
 #include "rRender.h"
+#include "rGPUTimer.h"
 #endif
 
 // TODO: get rid of this
@@ -2295,6 +2296,7 @@ public:
 private:
     virtual void Render( eCamera const * camera )
     {
+        rCPUTimer::Scope stage( rCPUTimer::Stage_Walls );
         cycle_->displayList_.RenderAll( camera, cycle_ );
     }
 
@@ -4065,6 +4067,9 @@ bool gCycle::DoTurn(int d)
 
             if (sn_GetNetState() == nCLIENT && Owner() == ::sn_myNetID)
             {
+#ifndef DEDICATED
+                rInputLog::Turn( d );
+#endif
                 AddDestination();
                 sg_RclTimelineTurn( d, pos, turns );
             }
@@ -5150,6 +5155,7 @@ void sg_SheenEnd()
 
 void sg_CleanGroundSheen( eGrid * grid, eCamera const * camera )
 {
+    rCPUTimer::Scope stage( rCPUTimer::Stage_Sheen );
     tList< eGameObject > const & objects = grid->GameObjects();
     for ( int pass = 0; pass < 2; ++pass )
     {
@@ -5174,7 +5180,10 @@ bool sg_ShadowsBegin()
         sg_blendEquation = reinterpret_cast< gBlendEquation >( SDL_GL_GetProcAddress( "glBlendEquation" ) );
     }
     GLint alphaBits = 0;
-    glGetIntegerv( GL_ALPHA_BITS, &alphaBits );
+    {
+        rCPUTimer::Scope probe( rCPUTimer::Stage_Probe );
+        glGetIntegerv( GL_ALPHA_BITS, &alphaBits );
+    }
 
     if ( !sg_blendEquation || alphaBits < 4 )
         return false;
@@ -5894,6 +5903,7 @@ void sg_ReleaseClassicCycle()
 }
 
 void gCycle::Render(const eCamera *cam){
+    rCPUTimer::Scope stage( rCPUTimer::Stage_Bikes );
     /*
     // for use when there's rendering problems on one specific occasion
     static int counter = 0;
@@ -6463,8 +6473,11 @@ void gCycle::RenderName( const eCamera* cam ) {
     glPushMatrix();
     /* position sign above center of cycle */
     glTranslatef(0.8, 0, 2.0);
-    glGetFloatv(GL_MODELVIEW_MATRIX, modelviewMatrix);
-    glGetFloatv(GL_PROJECTION_MATRIX, projectionMatrix);
+    {
+        rCPUTimer::Scope probe( rCPUTimer::Stage_Probe );
+        glGetFloatv(GL_MODELVIEW_MATRIX, modelviewMatrix);
+        glGetFloatv(GL_PROJECTION_MATRIX, projectionMatrix);
+    }
     glPopMatrix();
 
     /* get coordinates of sign */

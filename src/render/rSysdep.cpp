@@ -603,6 +603,7 @@ static void sr_FrameLog( double beforeSwap )
     {
         fprintf( log, "%.3f %.3f %.3f %.2f %d", now * 1000, ( now - last ) * 1000, ( now - beforeSwap ) * 1000,
                  sr_frameLogGameTime, int( sr_frameLogInPlay ) );
+        rCPUTimer::Write( log );
         if ( rGPUTimer::Last( rGPUTimer::Pass_World ) >= 0 )
         {
             fprintf( log, " gpu" );
@@ -693,16 +694,21 @@ void rSysDep::SwapGL(){
     }
 
 
-    rPerFrameTask::DoPerFrameTasks();
+    {
+        rCPUTimer::Scope stage( rCPUTimer::Stage_Hud );
+        rPerFrameTask::DoPerFrameTasks();
+    }
 
     // the GPU's time for this frame ends here; the swap is not part of it
     rGPUTimer::FrameEnd();
+    rCPUTimer::FrameEnd();
 
     // unlock the mutex while waiting for the swap operation to finish
     SDL_mutexV(  sr_netLock );
     sr_LockSDL();
 
     double const beforeSwap = tRealSysTimeFloat();
+    rInputLog::BeforeSwap();
 
     switch( swapMode_ )
     {
@@ -733,6 +739,7 @@ void rSysDep::SwapGL(){
     }
 #endif
 
+    rInputLog::AfterSwap();
     sr_FrameLog( beforeSwap );
 
     if (sr_screenshotIsPlanned){
@@ -742,6 +749,7 @@ void rSysDep::SwapGL(){
 
     // and the next frame's begins
     rGPUTimer::FrameBegin();
+    rCPUTimer::FrameBegin();
 
     sr_UnlockSDL();
     // lock mutex again

@@ -103,6 +103,23 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 
+// where a frame's CPU time goes, for the frame log (rGPUTimer.h)
+#ifndef DEDICATED
+#include "rGPUTimer.h"
+typedef rCPUTimer::Scope gStage;
+#define sg_STAGE( name ) rCPUTimer::Stage_##name
+
+// the network layer says when a turn leaves (nNetwork.cpp), for the input log
+extern void ( *sn_turnSentHook )( int bytes );
+static struct gTurnSentHookSet
+{
+    gTurnSentHookSet(){ if ( rInputLog::Enabled() ) sn_turnSentHook = &rInputLog::TurnSent; }
+} sg_turnSentHookSet;
+#else
+struct gStage { explicit gStage( int ){} };
+#define sg_STAGE( name ) 0
+#endif
+
 #ifndef DEDICATED
 #include "rSDL.h"
 #include <SDL_thread.h>
@@ -2142,8 +2159,13 @@ static tSettingItem<REAL> sg_dedicatedFPSMinstepConf( "DEDICATED_FPS_IDLE_FACTOR
 #endif
 
 void s_Timestep(eGrid *grid, REAL time,bool cam){
-    gNetPlayerWall::s_CopyIntoGrid();
+    {
+        gStage stage( sg_STAGE( CopyGrid ) );
+        gNetPlayerWall::s_CopyIntoGrid();
+    }
+    gStage lockStage( sg_STAGE( AudioLock ) );
     eSoundLocker locker;
+    gStage stepStage( sg_STAGE( Sim ) );
     REAL minstep = 0;
 #ifdef DEDICATED
     minstep = 0.9/sg_dedicatedFPS;
@@ -2155,7 +2177,10 @@ void s_Timestep(eGrid *grid, REAL time,bool cam){
     eGameObject::s_Timestep(grid, time, minstep );
 
     if (cam)
+    {
+        gStage stage( sg_STAGE( SimCameras ) );
         eCamera::s_Timestep(grid, time);
+    }
 
     lastTimeTimestep=time;
 }
@@ -2198,6 +2223,7 @@ void RenderAllViewports(eGrid *grid){
     }
 
     // render the console and scores so it appears behind the global HUD
+    gStage stage( sg_STAGE( Hud ) );
     eRclScoreboard::SetContext( sg_rclScoreboardServer, mapfile );
     ePlayerNetID::DisplayScores();
 
@@ -2237,7 +2263,10 @@ void Render(eGrid *grid, REAL time, bool swap=true){
         RenderAllViewports(grid);
 
         sr_ResetRenderState(true);
-        gLogo::Display();
+        {
+            gStage stage( sg_STAGE( Hud ) );
+            gLogo::Display();
+        }
 
         if (swap){
             rSysDep::SwapGL();
@@ -7201,6 +7230,7 @@ static int sg_timestepMaxCount = 10;
 static tSettingItem<int> sg_timestepMaxCountConf( "TIMESTEP_MAX_COUNT", sg_timestepMaxCount );
 
 void gGame::Timestep(REAL time,bool cam){
+    gStage stage( sg_STAGE( Sim ) );
 #ifdef DEBUG
     tMemManBase::Check();
 #endif
@@ -8221,7 +8251,10 @@ bool gGame::GameLoop(bool input){
     grid->Check();
     if (simplify_grid)
 #endif
+    {
+        gStage stage( sg_STAGE( Simplify ) );
         grid->SimplifyAll(10);
+    }
 
 #ifdef DEBUG
     grid->Check();
@@ -8263,12 +8296,16 @@ bool gGame::GameLoop(bool input){
 
 #ifndef DEDICATED
     if (input){
+        gStage stage( sg_STAGE( Input ) );
         su_HandleDelayedEvents();
 
         SDL_Event tEvent;
 
         uInputProcessGuard inputProcessGuard;
         while(su_GetSDLInput(tEvent,time)){
+            rCPUTimer::Add( rCPUTimer::Count_Events );
+            if ( tEvent.type == SDL_KEYDOWN || tEvent.type == SDL_KEYUP )
+                rInputLog::Key( tEvent.key.keysym.sym, tEvent.type == SDL_KEYDOWN );
             if (time>gtime) time=gtime;
             if(time>lastTime_gameloop){
                 Timestep(time);
@@ -8340,8 +8377,11 @@ bool gGame::GameLoop(bool input){
     }
 
     // do basic network receiving and sending. This pushes out all input the player makes as fast as possible.
-    sg_Receive();
-    sn_SendPlanned();
+    {
+        gStage stage( sg_STAGE( Net ) );
+        sg_Receive();
+        sn_SendPlanned();
+    }
 
     if ( netstate != sn_GetNetState() )
     {
@@ -8386,9 +8426,14 @@ bool gGame::GameLoop(bool input){
 
     // the round lag log looks at the connection once a frame, after it was read
     if ( state == GS_PLAY )
+    {
+        gStage stage( sg_STAGE( LagLog ) );
         sg_rclLag.Sample();
+    }
 #endif
 
+    {
+    gStage simStage( sg_STAGE( Sim ) );
 	gDelayCommand::Run(gtime);
 	gZone::Timesteps(gtime);
 
@@ -8438,6 +8483,7 @@ bool gGame::GameLoop(bool input){
             }
             lastTime = gtime;
         }
+    }
     }
 
     if (state==GS_PLAY){
@@ -8492,8 +8538,11 @@ bool gGame::GameLoop(bool input){
         }
 
         // send game object updates
-        nNetObject::SyncAll();
-        sn_SendPlanned();
+        {
+            gStage stage( sg_STAGE( Net ) );
+            nNetObject::SyncAll();
+            sn_SendPlanned();
+        }
 
         if ( gtime<=-PREPARE_TIME+.5 || !goon || !synced )
         {

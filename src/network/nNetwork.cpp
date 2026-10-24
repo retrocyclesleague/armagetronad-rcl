@@ -44,6 +44,11 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tMath.h"
 #include <string.h>
 
+// for the input log (rGPUTimer.h, which sets this): a turn (a cycle's
+// destination, descriptor 321) waits in a send buffer, and when it is sent
+void ( *sn_turnSentHook )( int bytes ) = 0;
+static bool sn_turnInBuffer = false;
+
 #ifndef WIN32
 #include  <netinet/in.h>
 #else
@@ -2282,6 +2287,12 @@ void nSendBuffer::Send			( nSocket const &				socket
 
         socket.Write( reinterpret_cast<int8 *>(&(sendBuffer_[0])),
                       2*sendBuffer_.Len(), peer);
+        if ( sn_turnInBuffer )
+        {
+            sn_turnInBuffer = false;
+            if ( sn_turnSentHook )
+                ( *sn_turnSentHook )( 2*sendBuffer_.Len() );
+        }
 
         if ( control )
         {
@@ -2455,6 +2466,8 @@ void nMessage::SendImmediately(int peer,bool ack){
     if (sn_Connections[peer].socket)
     {
         sn_Connections[peer].sendBuffer_.AddMessage( *this, &sn_Connections[peer].bandwidthControl_ );
+        if ( descriptor == 321 && sn_turnSentHook )
+            sn_turnInBuffer = true;
 
         /*
           if (sn_Connections[].rate_control[peer]>0)

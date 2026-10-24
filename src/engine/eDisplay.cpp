@@ -55,6 +55,7 @@ static tSettingItem<REAL> f_m("FLOOR_MIRROR_INT",sr_floorMirror_strength);
 #include "eDebugLine.h"
 #include "tDirectories.h"
 #include "eRectangle.h"
+#include "rGPUTimer.h"
 
 #define eWall_h 4
 #define view_h 2.7
@@ -595,6 +596,7 @@ void se_CleanArenaGlint( eCoord const & eye, REAL eyeHeight )
 
 void se_CleanArenaBackdrop( eCoord const & eye, REAL eyeHeight )
 {
+    rCPUTimer::Scope stage( rCPUTimer::Stage_Floor );
     RenderEnd();
     glPushAttrib( GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT | GL_ENABLE_BIT | GL_TEXTURE_BIT );
     glDisable( GL_DEPTH_TEST );
@@ -655,7 +657,10 @@ void eGrid::display_simple( eCamera* cam, int viewer,bool floor,
 
     // the mirrored pass leaves the cleared floor colour as its backdrop
     if ( sr_cleanArena && cam->RenderingMain() )
+    {
+        rCPUTimer::Scope stage( rCPUTimer::Stage_Floor );
         se_CleanArenaSky( camPos, cam->CameraZ() );
+    }
 
     if (!sr_cleanArena && (sr_upperSky || se_BlackSky())){
         if (se_BlackSky()){
@@ -689,6 +694,7 @@ void eGrid::display_simple( eCamera* cam, int viewer,bool floor,
     }
 
     if (floor){
+        rCPUTimer::Scope stage( rCPUTimer::Stage_Floor );
         sr_DepthOffset(false);
 
         su_FetchAndStoreSDLInput();
@@ -818,6 +824,7 @@ void eGrid::display_simple( eCamera* cam, int viewer,bool floor,
         {
             su_FetchAndStoreSDLInput();
 
+            rCPUTimer::Scope stage( rCPUTimer::Stage_Rim );
             eWallRim::RenderAll( cameras(viewer) );
         }
 
@@ -891,8 +898,12 @@ void eGrid::display_simple( eCamera* cam, int viewer,bool floor,
     {
         // the floor is done; the shadows go on it before anything stands there
         if ( sr_cleanArena && sr_alphaBlend && se_cleanGroundShadows && cam->RenderingMain() )
+        {
+            rCPUTimer::Scope stage( rCPUTimer::Stage_Shadows );
             (*se_cleanGroundShadows)( this, cameras(viewer) );
+        }
 
+        rCPUTimer::Scope stage( rCPUTimer::Stage_Objects );
         eGameObject::RenderAll(this, cameras(viewer));
     }
 
@@ -992,12 +1003,15 @@ void eGrid::Render( eCamera* cam, int viewer, REAL& zNear ){
         }
 
         cam->SetRenderingMain(false);
-        display_simple(cam, viewer,false,
-                       us,ls,
-                       0,
-                       mirror>=rMIRROR_WALLS,
-                       mirror>=rMIRROR_OBJECTS,
-                       zNear);
+        {
+            rCPUTimer::MirrorScope mirrored;
+            display_simple(cam, viewer,false,
+                           us,ls,
+                           0,
+                           mirror>=rMIRROR_WALLS,
+                           mirror>=rMIRROR_OBJECTS,
+                           zNear);
+        }
         z=CameraHeight(viewer);
         glFrontFace(GL_CCW);
         ModelMatrix();

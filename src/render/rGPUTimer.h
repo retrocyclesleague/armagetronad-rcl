@@ -21,6 +21,8 @@ of the License, or (at your option) any later version.
 
 #include "config.h"
 
+#include <cstdio>
+
 #ifndef DEDICATED
 
 // How long the GPU spends on each pass of a frame, from timer queries. Only
@@ -79,6 +81,103 @@ namespace rGPUTimer
     void Release();
     //! drops them without deleting: the context is gone
     void Forget();
+}
+
+// Where the CPU's time of a frame goes, for the frame log (RCL_FRAME_LOG)
+// only. Every stretch of a frame, from one swap to the next, is counted to
+// the stage that is innermost at the time, so the stages add up to the
+// frame's work; the mirrored pass is counted as a whole as well, across the
+// stages it holds. RCL_FRAME_STAGES=0 leaves them out of a logged run.
+namespace rCPUTimer
+{
+    enum Stage
+    {
+        Stage_Other = 0,    //!< what no stage below holds
+        Stage_Input,        //!< SDL's events, read and acted on
+        Stage_Sim,          //!< the game's time steps, zones, cameras
+        Stage_Net,          //!< receiving, syncing, sending
+        Stage_Floor,        //!< sky, floor and glint
+        Stage_Rim,          //!< the arena's rim walls
+        Stage_Walls,        //!< the cycles' walls
+        Stage_Sheen,        //!< what the floor mirrors of the walls
+        Stage_Shadows,      //!< the walls' shadows, gathered
+        Stage_Bikes,        //!< the cycles themselves
+        Stage_Objects,      //!< the other game objects
+        Stage_Post,         //!< the new renderer's post chain
+        Stage_Hud,          //!< names, HUD, scores, console, menus
+        Stage_SimObjects,   //!< in the time steps: the game objects'
+        Stage_SimCameras,   //!< in the time steps: the cameras'
+        Stage_Simplify,     //!< the grid tidied
+        Stage_LagLog,       //!< the round's lag log and timeline
+        Stage_Probe,        //!< whatever is being looked into (GL state read back)
+        Stage_CopyGrid,     //!< in the time steps: walls copied into the grid
+        Stage_AudioLock,    //!< in the time steps: waiting for the sound mixer's lock
+        Stage_Count
+    };
+
+    enum Counter
+    {
+        Count_Bikes = 0,    //!< mesh cycles drawn
+        Count_Events,       //!< SDL events taken
+        Count_Lists,        //!< display lists filled
+        Count_Count
+    };
+
+    bool Enabled();
+    char const * Name( int stage );
+    void Begin( Stage stage );
+    void End( Stage stage );
+    void MirrorBegin();
+    void MirrorEnd();
+    void Add( Counter counter );
+    //! the longest single game object's time step of the frame, in ms (a probe)
+    void ObjectStep( double ms, bool cycle );
+    void FrameEnd();        //!< before the swap
+    void FrameBegin();      //!< after it
+
+    //! the frame log's fields for the frame that just ended
+    void Write( FILE * log );
+
+    //! microseconds on the performance counter, which test harnesses can read too
+    long long Now();
+
+    class Scope
+    {
+    public:
+        explicit Scope( Stage stage ): stage_( stage ), on_( Enabled() ){ if ( on_ ) Begin( stage_ ); }
+        ~Scope(){ if ( on_ ) End( stage_ ); }
+    private:
+        Stage stage_;
+        bool on_;
+    };
+
+    class MirrorScope
+    {
+    public:
+        MirrorScope(): on_( Enabled() ){ if ( on_ ) MirrorBegin(); }
+        ~MirrorScope(){ if ( on_ ) MirrorEnd(); }
+    private:
+        bool on_;
+    };
+}
+
+// What input waits for, for measured runs only: with RCL_INPUT_LOG naming a
+// file, the client writes there, with the time on the performance counter in
+// microseconds, every key it takes, every turn of its own cycle, every packet
+// that carries a turn to the server, and for every frame when its swap was
+// asked for and returned, how many frames were still on their way to the
+// screen, and when the GPU was done with it.
+namespace rInputLog
+{
+    bool Enabled();
+    void Key( int sym, bool down );
+    void Turn( int dir );
+    void TurnSent( int bytes );
+    //! the frame being made, counted by swaps
+    int Frame();
+    //! around the swap
+    void BeforeSwap();
+    void AfterSwap();
 }
 
 #endif // DEDICATED
