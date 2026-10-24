@@ -1295,9 +1295,9 @@ REAL sg_BrowserPing( REAL right, REAL y, gBrowserFacts const & f, REAL size, uRc
         return right;
     uRclTheme::Text( right, y, size, 400, color, alpha, f.ping, 1 );
     REAL const x = right - uRclTheme::TextWidth( f.ping, size, 400 ) - uRclTheme::W( 8 );
-    REAL const dot = uRclTheme::W( 8 ), half = uRclTheme::H( 4 );
-    uRclTheme::FillRect( x - dot, y + half, x, y - half,
-                         f.pingMs <= 50 ? sg_pingGood : f.pingMs <= 100 ? sg_pingFair : sg_pingPoor, alpha, 4 );
+    REAL const dot = uRclTheme::W( 8 );
+    uRclTheme::Dot( x - dot * .5f, y, 8,
+                    f.pingMs <= 50 ? sg_pingGood : f.pingMs <= 100 ? sg_pingFair : sg_pingPoor, alpha );
     return x - dot;
 }
 }

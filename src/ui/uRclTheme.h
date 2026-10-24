@@ -135,6 +135,12 @@ namespace uRclTheme
     //! a rectangle's outline, drawn inside it, in real pixels thick
     void FrameRect( REAL left, REAL top, REAL right, REAL bottom, int pixels, Color const & color,
                     REAL alpha );
+    //! A round dot, the same wherever it is: its centre (field coordinates)
+    //! on the pixel grid, one whole number of real pixels across both ways
+    //! (from the diameter in logical pixels), round to its edge. For status
+    //! marks; a small rect with a radius is a square or a circle depending on
+    //! how its edges fall on the pixels.
+    void Dot( REAL cx, REAL cy, REAL diameterPx, Color const & color, REAL alpha );
 
     // ---- drawing a menu frame, in this order ----
     //! A live scene (game or replay) was drawn behind the menu this frame. hold

@@ -447,6 +447,71 @@ namespace uRclTheme
         Frame( left, top, right, bottom, pixels, color, alpha );
     }
 
+    void Dot( REAL cx, REAL cy, REAL diameterPx, Color const & c, REAL alpha )
+    {
+        if ( !sr_alphaBlend && alpha < .5f )
+            return;
+
+        // one whole number of real pixels across, the same both ways
+        REAL d = floorf( diameterPx * Scale() + .5f );
+        if ( d < 2 )
+            d = 2;
+
+        // the centre on the grid: a pixel's corner for an even diameter, a
+        // pixel's middle for an odd one (in real pixels from the bottom left)
+        REAL const perX = PixelW() * .5f, perY = PixelH() * .5f;
+        REAL px = ( cx + 1 ) * perX, py = ( cy + 1 ) * perY;
+        if ( int( d ) % 2 )
+        {
+            px = floorf( px ) + .5f;
+            py = floorf( py ) + .5f;
+        }
+        else
+        {
+            px = floorf( px + .5f );
+            py = floorf( py + .5f );
+        }
+
+        // round all the way out: a solid disc to half a pixel inside the edge
+        // and a ring from there to half a pixel outside it that fades out, so
+        // the edge falls between pixels as a circle's does
+        REAL const r = d * .5f;
+        REAL const inner = r - .5f, outer = r + .5f;
+        int const sides = std::max( 16, std::min( 48, int( d * 3 ) ) );
+
+        RenderEnd();
+        glDisable( GL_TEXTURE_2D );
+        GLint shading = GL_SMOOTH;
+        glGetIntegerv( GL_SHADE_MODEL, &shading );
+        glShadeModel( GL_SMOOTH );
+
+        BeginTriangleFan();
+        ::Color( c.r, c.g, c.b, alpha );
+        Vertex( px / perX - 1, py / perY - 1 );
+        for ( int i = 0; i <= sides; ++i )
+        {
+            REAL const a = 6.2831853f * i / sides;
+            Vertex( ( px + inner * cosf( a ) ) / perX - 1, ( py + inner * sinf( a ) ) / perY - 1 );
+        }
+        RenderEnd();
+
+        if ( sr_alphaBlend )
+        {
+            BeginTriangleStrip();
+            for ( int i = 0; i <= sides; ++i )
+            {
+                REAL const a = 6.2831853f * i / sides;
+                REAL const ca = cosf( a ), sa = sinf( a );
+                ::Color( c.r, c.g, c.b, alpha );
+                Vertex( ( px + inner * ca ) / perX - 1, ( py + inner * sa ) / perY - 1 );
+                ::Color( c.r, c.g, c.b, 0 );
+                Vertex( ( px + outer * ca ) / perX - 1, ( py + outer * sa ) / perY - 1 );
+            }
+            RenderEnd();
+        }
+        glShadeModel( shading );
+    }
+
     // ---------------------------------------------------------------- text
 
     REAL TextWidth( char const * text, REAL sizePx, int weight, REAL tracking )
@@ -1022,6 +1087,7 @@ namespace uRclTheme
 #else   // DEDICATED: there is no interface to draw
 
     void FillRect( REAL, REAL, REAL, REAL, Color const &, REAL, REAL ) {}
+    void Dot( REAL, REAL, REAL, Color const &, REAL ) {}
     void FrameRect( REAL, REAL, REAL, REAL, int, Color const &, REAL ) {}
     void Text( REAL, REAL, REAL, int, Color const &, REAL, char const *, int, REAL, REAL ) {}
     REAL TextWidth( char const *, REAL, int, REAL ) { return 0; }
