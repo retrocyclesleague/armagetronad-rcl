@@ -49,6 +49,12 @@ namespace rGPUTimer
 
     //! whether queries are made this frame
     bool Enabled();
+    //! runs the timer while something shows what it measures (a settings
+    //! page's frame time), as RCL_RENDER_STATS or the frame log would
+    void Want( bool want );
+    //! the GPU's milliseconds for a whole frame: every pass, averaged; below
+    //! zero while there is nothing yet
+    double FrameMs();
     //! whether the stats overlay is asked for (RCL_RENDER_STATS)
     bool OverlayWanted();
     //! where the overlay's first line, what the renderer is doing, comes from

@@ -150,6 +150,9 @@ namespace uRclTheme
     //! marks; a small rect with a radius is a square or a circle depending on
     //! how its edges fall on the pixels.
     void Dot( REAL cx, REAL cy, REAL diameterPx, Color const & color, REAL alpha );
+    //! A pill: a rectangle (field coordinates) whose ends are half circles
+    //! as tall as it is, its edge as round as a dot's.
+    void Pill( REAL left, REAL top, REAL right, REAL bottom, Color const & color, REAL alpha );
 
     // ---- drawing a menu frame, in this order ----
     //! A live scene (game or replay) was drawn behind the menu this frame. hold

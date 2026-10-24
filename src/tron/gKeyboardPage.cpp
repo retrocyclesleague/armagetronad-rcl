@@ -302,8 +302,6 @@ private:
     int clash_;             // a pick waiting for a yes: the doing, -1 for none
     REAL scroll_;
     REAL mouseX_, mouseY_;
-    double noteAt_;
-    std::string note_;
     bool iso_;
     bool hudWas_;           // whether the HUD was held before the page
     gKeyboardRow row_;
@@ -315,7 +313,7 @@ private:
 
 gKeyboardPage::gKeyboardPage()
     : uMenu( tOutput(), false ), tab_( 0 ), selected_( -1 ), category_( Group_Riding ), typing_( 0 ), clash_( -1 ),
-      scroll_( 0 ), mouseX_( -1 ), mouseY_( -1 ), noteAt_( -100 ), iso_( sg_KeyboardLayoutIso() != 0 ), row_( this ),
+      scroll_( 0 ), mouseX_( -1 ), mouseY_( -1 ), iso_( sg_KeyboardLayoutIso() != 0 ), row_( this ),
       k_( 1 ), left_( 0 ), top_( 0 )
 {
     // over the game, held back behind it; the HUD waits until the page is closed
@@ -473,11 +471,7 @@ void gKeyboardPage::Select( int sym )
 void gKeyboardPage::Pick( int doing )
 {
     if ( selected_ <= 0 )
-    {
-        note_ = "pick a key first: click it or press it";
-        noteAt_ = tSysTimeFloat();
         return;
-    }
     int const now = DoingOf( tab_, selected_ );
     // the key already does something else: ask first
     if ( now != -1 && now != doing && doing >= 0 )
@@ -513,8 +507,6 @@ void gKeyboardPage::Apply( int doing )
             su_SetSpectatorKeySym( static_cast< uSpectatorKey >( list[ doing ].spectator ), sym );
     }
     st_SaveConfig();
-    note_ = "saved";
-    noteAt_ = tSysTimeFloat();
     uMenu::MenuSound( uMenu::Sound_Adjust );
 }
 
@@ -549,8 +541,6 @@ void gKeyboardPage::StopTyping( bool keep )
         {
             player->instantChatString[ typing_ - 1 ] = tString( typed_.c_str() );
             st_SaveConfig();
-            note_ = "saved";
-            noteAt_ = tSysTimeFloat();
         }
     }
     typing_ = 0;
@@ -672,33 +662,6 @@ void gKeyboardPage::DrawKeyboard( REAL alpha )
         DrawKey( wheel[i], SDLK_MOUSE_BUTTON_4 + i, PX( 1160 ), t, PX( 1160 + 174 ), t + S( 38 ), alpha, 10 );
     }
 
-    // what the colours are, and how the page works
-    REAL lx = PX( 150 );
-    int const first = tab_ == 0 ? Group_Riding : Group_Flying;
-    int const last = tab_ == 0 ? Group_Game : Group_Views;
-    for ( int g = first; g <= last; ++g )
-    {
-        if ( g == Group_InstantChat || g == Group_Other )
-            continue;
-        Box( lx, PY( 719 ), lx + S( 22 ), PY( 725 ), GroupColor( g ), alpha, 3 );
-        Label( lx + S( 30 ), PY( 722 ), 16, 500, textSecondary, alpha, sg_groupName[g] );
-        lx += S( 60 ) + TextWidth( sg_groupName[g], 16 * k_, 500 ) / W( 1 );
-    }
-    static char const * const notes[2][3] =
-    {
-        { "two keys can share an action, as your turns do; a key does one thing per tab.",
-          "a clash is shown before it is saved. esc closes; nothing changes until you pick.",
-          "the spectating tab has its own keys: flying, and views (ctrl + a view's key saves it)." },
-        { "these keys work while you watch: flying the free camera, and your saved views.",
-          0,
-          "each of these is one key: picking one for a key moves it there. tab stays the scores." }
-    };
-    // the keys that go through the views, as they are set now
-    std::string const through = "ctrl + a view's key saves the view the camera has; " +
-                                Lower( su_SpectatorKeyName( uSpectatorKey_ViewNext ) ) + " and " +
-                                Lower( su_SpectatorKeyName( uSpectatorKey_ViewPrev ) ) + " go through them.";
-    for ( int i = 0; i < 3; ++i )
-        Label( PX( 150 ), PY( 762 + 26 * i ), 16, 400, sg_kbQuiet, alpha, notes[ tab_ ][i] ? notes[ tab_ ][i] : through.c_str(), -1, S( 730 ) );
 }
 
 void gKeyboardPage::DrawPicker( REAL alpha )
@@ -717,8 +680,6 @@ void gKeyboardPage::DrawPicker( REAL alpha )
         std::string what = now >= 0 ? list[ now ].label : now == -2 ? std::string( "another player's action" ) : std::string( "nothing yet" );
         Label( pr - S( 20 ), pt + S( 26 ), 16, 500, now >= 0 ? textPrimary : sg_kbQuiet, alpha, what.c_str(), 1, S( 200 ) );
     }
-    else
-        Label( pl + S( 20 ), pt + S( 26 ), 16, 500, sg_kbQuiet, alpha, "click a key or press it" );
 
     // the search box
     REAL const sl = pl + S( 20 ), st = pt + S( 46 ), sr = pr - S( 20 ), sb = pt + S( 86 );
@@ -750,35 +711,26 @@ void gKeyboardPage::DrawPicker( REAL alpha )
             snprintf( label, sizeof( label ), "%s", sg_groupName[g] );
         else
             snprintf( label, sizeof( label ), "%s %d", sg_groupName[g], counts[g] );
-        REAL const w = TextWidth( label, 15 * k_, 600 ) / W( 1 ) + S( 26 );
-        if ( cx + w > sr )
+        REAL w = TextWidth( label, 15 * k_, 600 ) / W( 1 ) + S( 26 );
+        if ( cx + w + S( 14 ) > sr )
         {
             cx = sl;
             cy += S( 38 );
         }
         bool const on = search_.empty() && g == category_;
+        bool const mark = g != Group_Nothing && g != Group_Other;
+        if ( mark )
+            w += S( 14 );
         Box( cx, cy, cx + w, cy + S( 30 ), on ? accent : sg_kbCard, alpha, 15 );
-        Label( cx + S( 13 ), cy + S( 15 ), 15, 600, on ? onAccent : textPrimary, alpha, label );
+        if ( mark )
+            Box( cx + S( 12 ), cy + S( 12 ), cx + S( 20 ), cy + S( 18 ), on ? onAccent : GroupColor( g ), alpha, 3 );
+        Label( cx + S( mark ? 27 : 13 ), cy + S( 15 ), 15, 600, on ? onAccent : textPrimary, alpha, label );
         AddHit( cx, cy, cx + w, cy + S( 30 ), Spot_Chip, g );
         cx += w + S( 8 );
     }
 
     // the rows
     REAL y = cy + S( 50 );
-    char const * hint = 0;
-    if ( !search_.empty() )
-        hint = "everything that matches";
-    else if ( category_ == Group_InstantChat )
-        hint = "the message is sent when the key is pressed";
-    else if ( category_ == Group_Views )
-        hint = "ctrl + a view's key saves the view the camera has";
-    else if ( category_ == Group_Flying )
-        hint = "each is one key; picking it here moves it to the selected key";
-    if ( hint )
-    {
-        Label( sl, y + S( 8 ), 14, 400, sg_kbQuiet, alpha, hint, -1, sr - sl );
-        y += S( 28 );
-    }
 
     REAL const listTop = y, listBottom = pb - S( 16 );
     std::vector< int > rows;
@@ -805,7 +757,6 @@ void gKeyboardPage::DrawPicker( REAL alpha )
         if ( doing < 0 )
         {
             Label( sl + S( 14 ), ( rt + rb ) * .5f, 16, 600, textPrimary, alpha, "nothing" );
-            Label( sr - S( 14 ), ( rt + rb ) * .5f, 13, 400, sg_kbQuiet, alpha, "frees the key", 1 );
             continue;
         }
         Doing const & d = list[ doing ];
@@ -847,8 +798,6 @@ void gKeyboardPage::DrawPicker( REAL alpha )
         std::string const was = now >= 0 ? list[ now ].label : std::string( "another player's action" );
         std::string const line = Lower( su_KeyName( selected_ ) ) + " does " + Lower( was ) + "; replace?";
         Label( sl + S( 12 ), ct + S( 30 ), 16, 600, textPrimary, alpha, line.c_str(), -1, sr - sl - S( 16 ) );
-        std::string const then = "it would " + Lower( list[ clash_ ].label ) + " instead";
-        Label( sl + S( 12 ), ct + S( 58 ), 14, 400, textSecondary, alpha, then.c_str(), -1, sr - sl - S( 16 ) );
         REAL const bt = cb - S( 50 ), bb = cb - S( 14 );
         Box( sl + S( 12 ), bt, sl + S( 140 ), bb, accent, alpha, 18 );
         Label( sl + S( 76 ), ( bt + bb ) * .5f, 15, 600, onAccent, alpha, "replace", 0 );
@@ -867,7 +816,6 @@ void gKeyboardPage::RenderExtras( REAL alpha )
 
     Box( PX( 110 ), PY( 150 ), PX( 1810 ), PY( 930 ), surface, alpha * REAL( .97 ), 22 );
     Label( PX( 150 ), PY( 205 ), 40, 600, accent, alpha, "/kb" );
-    Label( PX( 232 ), PY( 205 ), 22, 400, textSecondary, alpha, "click a key or press it, then pick what it does" );
 
     // the tabs
     static char const * const tabName[2] = { "playing", "spectating" };
@@ -885,14 +833,6 @@ void gKeyboardPage::RenderExtras( REAL alpha )
     DrawKeyboard( alpha );
     DrawPicker( alpha );
 
-    // a short word on what just happened
-    double const age = tSysTimeFloat() - noteAt_;
-    if ( !note_.empty() && age >= 0 && age < 1.6 )
-    {
-        REAL const fade = age < 1.2 ? 1 : REAL( 1 - ( age - 1.2 ) / .4 );
-        Label( PX( 1770 ), PY( 245 ), 15, 500, accent, alpha * fade, note_.c_str(), 1 );
-    }
-    Label( PX( 1770 ), PY( 920 ), 14, 400, sg_kbDim, alpha, "esc closes", 1 );
 }
 
 // ---- events ----

@@ -1212,11 +1212,18 @@ tString sg_BrowserName( tString const & raw, bool dropDark )
     int lastLetter = -1;
     while ( *c )
     {
-        if ( c[0] == '0' && c[1] == 'x' && strlen( c ) >= 8 )
+        if ( c[0] == '0' && c[1] == 'x' )
         {
-            for ( int k = 0; k < 8; ++k )
-                trimmed << c[k];
-            c += 8;
+            // A colour code is kept; anything else after 0x (0xffpppp, or a
+            // name cut short in one) is a broken one, and goes as the plain
+            // names do without it: the font would draw it as letters.
+            bool code = strlen( c ) >= 8;
+            for ( int k = 2; code && k < 8; ++k )
+                code = sg_HexDigit( c[k] ) >= 0;
+            if ( code || ( strlen( c ) >= 8 && strncmp( c, "0xRESETT", 8 ) == 0 ) )
+                for ( int k = 0; k < 8; ++k )
+                    trimmed << c[k];
+            c += std::min( size_t( 8 ), strlen( c ) );
             continue;
         }
         if ( *c != ' ' || started )

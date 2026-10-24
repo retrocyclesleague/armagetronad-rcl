@@ -170,6 +170,8 @@ extern bool sr_cleanShadowsOnce;
 
 //! The clean arena's shadows drawn soft (RCL_SHADOW_SOFT): see gWall.cpp.
 extern bool sr_cleanShadowSoft;
+//! The clean arena's shadows at all (RCL_SHADOWS): off, walls and cycles cast none.
+extern bool sr_cleanShadows;
 
 //! says that the clean arena is being drawn into the current frame
 void sr_CleanArenaDrawn();

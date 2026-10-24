@@ -196,9 +196,32 @@ char const * rGPUTimer::Name( int pass )
     return pass >= 0 && pass < Pass_Count ? names[ pass ] : "?";
 }
 
+static bool sr_gpuTimerWanted = false;
+
+void rGPUTimer::Want( bool want )
+{
+    sr_gpuTimerWanted = want;
+}
+
 bool rGPUTimer::Enabled()
 {
-    return rGLExt::TimerQueries() && ( sr_renderStats > 0 || sr_FrameLogOn() );
+    return rGLExt::TimerQueries() && ( sr_renderStats > 0 || sr_FrameLogOn() || sr_gpuTimerWanted );
+}
+
+double rGPUTimer::FrameMs()
+{
+    double sum = 0;
+    bool any = false;
+    for ( int pass = 0; pass < Pass_Count; ++pass )
+    {
+        double const ms = Average( pass );
+        if ( ms >= 0 )
+        {
+            sum += ms;
+            any = true;
+        }
+    }
+    return any ? sum : -1;
 }
 
 bool rGPUTimer::OverlayWanted()

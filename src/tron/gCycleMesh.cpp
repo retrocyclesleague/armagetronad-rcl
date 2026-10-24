@@ -74,6 +74,10 @@ static REAL sg_cycleLod1 = 120;   // a bike costs next to nothing; keep detail o
 static tConfItem< REAL > sg_cycleLod1Conf( "RCL_CYCLE_LOD1", sg_cycleLod1 );
 static REAL sg_cycleLod2 = 40;
 static tConfItem< REAL > sg_cycleLod2Conf( "RCL_CYCLE_LOD2", sg_cycleLod2 );
+// 0: full detail at every size (the game always drew it so); 1: the levels by
+// the bike's size on the screen (Settings > Visual > detail: auto)
+static int sg_cycleDetail = 0;
+static tConfItem< int > sg_cycleDetailConf( "RCL_CYCLE_DETAIL", sg_cycleDetail );
 // 0: the mesh at every size. Jamie: "as soon as i turn or glance it takes the
 // full colour of the trail" - the swap to the light cycle and the paint below
 // were what he saw; both are off unless asked for.
@@ -139,7 +143,7 @@ static tConfItem< REAL > sg_cycleSpecClampConf( "RCL_CYCLE_SPEC_CLAMP", sg_cycle
 
 // 0: leave the cubemaps or the baked maps out, to see what they bring
 static int sg_cycleEnv = 1;
-static tSettingItem< int > sg_cycleEnvConf( "RCL_CYCLE_ENV", sg_cycleEnv );
+static tConfItem< int > sg_cycleEnvConf( "RCL_CYCLE_ENV", sg_cycleEnv );
 static int sg_cycleMaps = 1;
 static tSettingItem< int > sg_cycleMapsConf( "RCL_CYCLE_MAPS", sg_cycleMaps );
 
@@ -1206,31 +1210,39 @@ bool sg_RenderCycleMesh( gCycleMeshPose const & pose, REAL r, REAL g, REAL b, bo
         sg_cycleTintMoved = sg_cycleTintOff = true;
     }
 
-    // Its length on the screen as if seen from the side, from its distance
-    // alone: it does not change as the bike turns or the camera swings round
-    // it, so the level of detail doesn't pop at every turn and glance (the
-    // projected nose and tail did).
+    // Its size on the screen, from what GL has been given to draw it with:
+    // projection times modelview, so it is the same whether the camera is in
+    // the modelview (the colour studio, the curve lab, the menu replay) or in
+    // the projection (the game, eCamera). The length is that of the most a
+    // short stretch at the bike's middle can stretch on the screen, in any
+    // direction: the gradient of the screen's height there. That does not
+    // change as the bike turns or the camera swings round it, only with its
+    // distance and the field of view, so the level of detail does not pop at
+    // every turn and glance (the projected nose and tail did). The floor's
+    // mirror image, flipped in the modelview, measures the same.
     //
-    // Only where the camera is in the modelview and the projection is a
-    // plain perspective: the colour studio, the curve lab, the menu replay.
-    // The game keeps its camera in the projection (eCamera), so there the
-    // modelview says nothing of the distance. Upright that came out as no
-    // size (full detail); in the floor's mirror image, whose flip is in the
-    // modelview, as a size of either sign by the way the camera faced, and
-    // below zero the mirrored bike was swapped for the light cycle: a flat
-    // silhouette in the bike's colour under the chrome bike after some of
-    // the turns (Jamie: the bike "takes the full colour of the trail" as he
-    // turns or glances). In a game both are drawn in full detail.
-    bool const plain = std::fabs( projection[1] ) + std::fabs( projection[2] ) + std::fabs( projection[3] ) +
-                       std::fabs( projection[4] ) + std::fabs( projection[6] ) + std::fabs( projection[7] ) +
-                       std::fabs( projection[12] ) + std::fabs( projection[13] ) + std::fabs( projection[15] ) < 1E-6f &&
-                       projection[11] < 0 && projection[5] > 0;
+    // Only with RCL_CYCLE_DETAIL 1 (detail: auto); full detail otherwise, as
+    // the game has always drawn its bikes.
     float pixels = 1E6f;
-    float const depth = -( view[2] * sg_middle[0] + view[6] * sg_middle[1] + view[10] * sg_middle[2] + view[14] );
-    float const scale = std::sqrt( view[0] * view[0] + view[1] * view[1] + view[2] * view[2] );
-    if ( plain && depth > 1E-3f )
-        pixels = sg_length * scale * projection[5] * viewport[3] * .5f / depth;
-
+    if ( sg_cycleDetail > 0 )
+    {
+        float m[16];
+        for ( int c = 0; c < 4; ++c )
+            for ( int r = 0; r < 4; ++r )
+                m[ c * 4 + r ] = projection[r] * view[ c * 4 ] + projection[ 4 + r ] * view[ c * 4 + 1 ] +
+                                 projection[ 8 + r ] * view[ c * 4 + 2 ] + projection[ 12 + r ] * view[ c * 4 + 3 ];
+        float const * const p = sg_middle;
+        float const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+        float const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+        if ( w > 1E-3f )
+        {
+            float gy[3];
+            for ( int k = 0; k < 3; ++k )
+                gy[k] = ( m[ 4 * k + 1 ] * w - y * m[ 4 * k + 3 ] ) / ( w * w );
+            float const across = std::sqrt( gy[0] * gy[0] + gy[1] * gy[1] + gy[2] * gy[2] );
+            pixels = sg_length * across * viewport[3] * .5f;
+        }
+    }
     if ( !( pixels >= sg_cycleFar ) )
     {
         sg_CountFallback( pixels );

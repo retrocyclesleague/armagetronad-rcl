@@ -5889,6 +5889,8 @@ void MainMenu(bool ingame){
     settingsRows.push_back( tNEW( uMenuItemSubmenu )( &Settings, &advanced,
                             "$rcl_advanced_menu_help" ) );
     sg_OrderMenu( Settings, settingsRows );
+    // the page of tabs lists the advanced rows as its last tab
+    sg_RclSettingsAdvanced( &advanced );
 
     // ---- a local game's own page, from its pause menu ----
     if ( ingame && !online )
@@ -5934,7 +5936,12 @@ void MainMenu(bool ingame){
         if ( !online )
             rows.push_back( tNEW( uMenuItemSubmenu )( &MainMenu, &game_menu, "$game_menu_ingame_help" ) );
 
+#ifndef DEDICATED
+        rows.push_back( tNEW( uMenuItemFunction )( &MainMenu, "$system_settings_menu_text", "$system_settings_menu_help",
+                                                   &sg_RclSettings ) );
+#else
         rows.push_back( tNEW( uMenuItemSubmenu )( &MainMenu, &Settings, "$system_settings_menu_help" ) );
+#endif
 
         // asking a server to sign this player in by hand, where it can
         static nVersionFeature authentication( 15 );
@@ -5965,7 +5972,7 @@ void MainMenu(bool ingame){
         rows.push_back( tNEW( gRclHomeItem )( &MainMenu, "$network_menu_text", "$network_menu_help",
                                               &sg_RclServers ) );
         rows.push_back( tNEW( gRclHomeItem )( &MainMenu, "$system_settings_menu_text", "$system_settings_menu_help",
-                                              NULL, &Settings ) );
+                                              &sg_RclSettings ) );
         rows.push_back( tNEW( gRclHomeItem )( &MainMenu, "$main_menu_exit_text", "$main_menu_exit_help", NULL ) );
 #else
         rows.push_back( tNEW( uMenuItemFunction )( &MainMenu, "$network_menu_text", "$network_menu_help",

@@ -1458,6 +1458,29 @@ void sg_RclPlayerPage()
     }
 }
 
+// what the instant chat keys say
+void sg_RclInstantChatPage()
+{
+    ePlayer * p = ePlayer::PlayerConfig(0);
+    if (!p)
+        return;
+
+    uMenu chat_menu("$rcl_instant_chat_text");
+    uMenuItemString *ic[MAX_INSTANT_CHAT];
+    for(int i=MAX_INSTANT_CHAT-1;i>=0;i--){
+        tOutput name;
+        name.SetTemplateParameter(1, i+1);
+        name << "$player_chat_chat";
+        ic[i]=new uMenuItemString
+              (&chat_menu,name,
+               "$player_chat_chat_help",
+               p->instantChatString[i], se_SpamMaxLen);
+    }
+    chat_menu.Enter();
+    for(int i=MAX_INSTANT_CHAT-1; i>=0; i--)
+        delete ic[i];
+}
+
 // every key, and what the instant chat keys say
 void sg_RclControlsPage()
 {
@@ -1617,6 +1640,7 @@ void sg_RclDisplayPage()
     menu.Enter();
 }
 #else
+void sg_RclInstantChatPage(){}
 void sg_RclPlayerPage(){}
 void sg_RclControlsPage(){}
 void sg_RclDisplayPage(){}

@@ -1099,6 +1099,8 @@ bool sr_cleanInk=false;
 bool sr_cleanShadowsOnce=false;
 bool sr_cleanShadowSoft=true;
 static tConfItem<bool> sr_cleanShadowSoftConf("RCL_SHADOW_SOFT", sr_cleanShadowSoft);
+bool sr_cleanShadows=true;
+static tConfItem<bool> sr_cleanShadowsConf("RCL_SHADOWS", sr_cleanShadows);
 
 int sr_CleanArenaLook()
 {

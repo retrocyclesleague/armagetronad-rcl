@@ -512,6 +512,73 @@ namespace uRclTheme
         glShadeModel( shading );
     }
 
+    void Pill( REAL left, REAL top, REAL right, REAL bottom, Color const & c, REAL alpha )
+    {
+        if ( !sr_alphaBlend && alpha < .5f )
+            return;
+
+        // in real pixels from the bottom left: the height a whole number, the
+        // middle on the grid as a dot's is, the ends half circles
+        REAL const perX = PixelW() * .5f, perY = PixelH() * .5f;
+        REAL d = floorf( ( top - bottom ) * perY + .5f );
+        if ( d < 2 )
+            d = 2;
+        REAL py = ( top + bottom + 2 ) * .5f * perY;
+        py = int( d ) % 2 ? floorf( py ) + .5f : floorf( py + .5f );
+        REAL const r = d * .5f;
+        REAL x0 = floorf( ( left + 1 ) * perX + .5f ) + r, x1 = floorf( ( right + 1 ) * perX + .5f ) - r;
+        if ( x1 < x0 )
+            x0 = x1 = ( x0 + x1 ) * .5f;
+
+        // the outline as the ends' centres and the way out from them: the
+        // right end from the bottom up, the left end from the top down
+        int const half = std::max( 8, std::min( 24, int( d * 1.5f ) ) );
+        std::vector< REAL > cx, ca, sa;
+        for ( int end = 0; end < 2; ++end )
+            for ( int i = 0; i <= half; ++i )
+            {
+                REAL const a = 3.14159265f * ( REAL( i ) / half - .5f + end );
+                cx.push_back( end ? x0 : x1 );
+                ca.push_back( cosf( a ) );
+                sa.push_back( sinf( a ) );
+            }
+        int const n = int( cx.size() );
+        REAL const inner = r - .5f, outer = r + .5f;
+
+        RenderEnd();
+        glDisable( GL_TEXTURE_2D );
+        GLint shading = GL_SMOOTH;
+        glGetIntegerv( GL_SHADE_MODEL, &shading );
+        glShadeModel( GL_SMOOTH );
+
+        // solid to half a pixel inside the edge, a fading ring to half a pixel
+        // outside it, as a dot's
+        BeginTriangleFan();
+        ::Color( c.r, c.g, c.b, alpha );
+        Vertex( ( x0 + x1 ) * .5f / perX - 1, py / perY - 1 );
+        for ( int i = 0; i <= n; ++i )
+        {
+            int const k = i % n;
+            Vertex( ( cx[k] + inner * ca[k] ) / perX - 1, ( py + inner * sa[k] ) / perY - 1 );
+        }
+        RenderEnd();
+
+        if ( sr_alphaBlend )
+        {
+            BeginTriangleStrip();
+            for ( int i = 0; i <= n; ++i )
+            {
+                int const k = i % n;
+                ::Color( c.r, c.g, c.b, alpha );
+                Vertex( ( cx[k] + inner * ca[k] ) / perX - 1, ( py + inner * sa[k] ) / perY - 1 );
+                ::Color( c.r, c.g, c.b, 0 );
+                Vertex( ( cx[k] + outer * ca[k] ) / perX - 1, ( py + outer * sa[k] ) / perY - 1 );
+            }
+            RenderEnd();
+        }
+        glShadeModel( shading );
+    }
+
     namespace
     {
         // sRGB to linear light and back
@@ -1217,6 +1284,7 @@ namespace uRclTheme
 
     void FillRect( REAL, REAL, REAL, REAL, Color const &, REAL, REAL ) {}
     void Dot( REAL, REAL, REAL, Color const &, REAL ) {}
+    void Pill( REAL, REAL, REAL, REAL, Color const &, REAL ) {}
     tString ReadableOn( tString const & text, Color const &, REAL ) { return text; }
     Color ReadableColour( Color const & color, Color const &, REAL ) { return color; }
     void FrameRect( REAL, REAL, REAL, REAL, int, Color const &, REAL ) {}

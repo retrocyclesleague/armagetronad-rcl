@@ -5231,7 +5231,7 @@ void sg_CleanGroundShadows( eGrid * grid, eCamera const * camera )
     sg_cleanSheenOnce = true;
     sg_CleanGroundSheen( grid, camera );
 
-    if ( !sg_ShadowsBegin() )
+    if ( !sr_cleanShadows || !sg_ShadowsBegin() )
         return;
 
     tList< eGameObject > const & objects = grid->GameObjects();
@@ -5673,6 +5673,8 @@ namespace
 // reaches away from it, like those of the walls. In the cycle's own frame.
 void sg_CleanCycleShadow( eCoord const & dir )
 {
+    if ( !sr_cleanShadows )
+        return;
     eCoord toSun;
     REAL reach;
     se_CleanArenaSun( toSun, reach );

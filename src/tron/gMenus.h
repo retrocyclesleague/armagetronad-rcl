@@ -36,6 +36,13 @@ extern void  sg_PlayerMenu(), sg_SpecialMenu(), sg_ConfigMenu();
 extern void  sg_RclPlayerPage(), sg_RclControlsPage(), sg_RclDisplayPage(), sg_RclCameraPage();
 //! /kb: the keyboard, to see and change binds (gKeyboardPage.cpp)
 extern void  sg_KeyboardPage();
+//! what the instant chat keys say, a page of their own
+extern void  sg_RclInstantChatPage();
+//! Settings: one page of tabs (gSettingsPage.cpp). Its advanced tab lists
+//! the rows of the menu given here, which the main menu builds.
+extern void  sg_RclSettings();
+class uMenu;
+extern void  sg_RclSettingsAdvanced( uMenu * advanced );
 //! The arena's look (light, dark, classic grid) as a row for a menu. It is on
 //! the Display page and, so nobody has to look for it, first on Settings.
 uMenuItem *  sg_NewArenaLookItem( uMenu * menu );
