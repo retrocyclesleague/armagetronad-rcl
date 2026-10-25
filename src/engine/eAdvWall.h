@@ -81,6 +81,8 @@ public:
 
     //! renders all rim walls
     static void RenderAll( eCamera * camera ); 
+    //! reads the rim's texture now, if it is not yet (between rounds; see eAdvWall.cpp)
+    static void PreloadTexture();
     //! destroys the display list (call when geometry is updated)
     static void DestroyDisplayList( int inhibitGeneration );
     static void DestroyDisplayList() { DestroyDisplayList( 3 ); }

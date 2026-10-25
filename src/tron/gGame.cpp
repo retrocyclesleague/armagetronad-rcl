@@ -6941,6 +6941,12 @@ void gGame::StateUpdate(){
         case GS_TRANSFER_OBJECTS:
             // con << "Transferring objects...\n";
             rITexture::LoadAll();
+#ifndef DEDICATED
+            // and the arena's textures not yet read: now, between rounds,
+            // not in the first frame that draws them
+            eWallRim::PreloadTexture();
+            sg_PreloadWallTexture();
+#endif
             // se_ResetGameTimer();
             // se_PauseGameTimer(true);
 
@@ -6999,6 +7005,10 @@ void gGame::StateUpdate(){
         case GS_CAMERA:
             // con << "Setting camera position...\n";
             rITexture::LoadAll();
+#ifndef DEDICATED
+            eWallRim::PreloadTexture();
+            sg_PreloadWallTexture();
+#endif
             // se_ResetGameTimer(-PREPARE_TIME);
             // se_PauseGameTimer(true);
             init_game_camera(grid);

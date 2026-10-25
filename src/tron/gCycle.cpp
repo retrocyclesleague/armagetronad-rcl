@@ -4717,6 +4717,15 @@ static tSettingItem<REAL> mpws
 static rFileTexture dir_eWall(rTextureGroups::TEX_WALL,"textures/dir_wall.png",1,0,1);
 static rFileTexture dir_eWall_moviepack(rTextureGroups::TEX_WALL,"moviepack/dir_wall.png",1,0,1);
 
+// The trails' texture, read from its file and given to GL now: read in the
+// first frame that draws a trail, it took 15 ms of it. The same texture as
+// dir_eWall_select takes, only sooner.
+void sg_PreloadWallTexture()
+{
+    if ( sr_glOut )
+        ( sg_MoviePack() ? dir_eWall_moviepack : dir_eWall ).Select();
+}
+
 static void dir_eWall_select()
 {
     if (sg_MoviePack()){

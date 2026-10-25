@@ -130,6 +130,18 @@ static rFileTexture se_RimWallWrap(rTextureGroups::TEX_WALL,"textures/rim_wall.p
 
 #endif
 
+// The texture RenderAll selects, read from its file and given to GL now.
+// Read in the first frame that draws the rim, it took 24 ms of it (a
+// 1024x1024 picture, mipmaps made on the CPU), and it cancelled the rim's
+// display list for that frame. The same texture, only sooner.
+void eWallRim::PreloadTexture()
+{
+#ifndef DEDICATED
+    if ( sr_glOut && !sg_MoviePack() )
+        ( se_RimWrapY ? se_RimWallWrap : se_RimWallNoWrap ).Select();
+#endif
+}
+
 // *******************************************************************************************
 // *
 // *    RenderAll

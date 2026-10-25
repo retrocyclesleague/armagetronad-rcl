@@ -502,6 +502,8 @@ void sg_BikeColor( REAL & r, REAL & g, REAL & b );
 bool sg_RenderClassicCycleAt( eCoord const & pos, eCoord const & dir, REAL r, REAL g, REAL b );
 //! lets go of the textures the preview made
 void sg_ReleaseClassicCycle();
+//! reads the trails' texture now, if it is not yet (between rounds; see gCycle.cpp)
+void sg_PreloadWallTexture();
 #endif
 
 #endif
