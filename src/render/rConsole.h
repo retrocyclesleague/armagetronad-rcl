@@ -88,6 +88,9 @@ public:
     //! moves to the end, showing the last lines
     void End(int last);
 
+    //! a line as it was written, colour codes and all; empty past the ends
+    tString Line( int i ) { return i >= 0 && i < lines.Len() ? lines( i ) : tString(); }
+
     virtual void DoCenterDisplay(const tString &s,REAL timeout=2,REAL r=1,REAL g=1,REAL b=1);
 
     virtual tString ColorString(REAL r, REAL g, REAL b) const;
@@ -98,6 +101,21 @@ public:
 
 
 extern rConsole sr_con; // where all the output is directed to
+
+// The console's text, selected with the mouse over the lines it shows (field
+// coordinates): a press starts a selection on a character, a drag extends
+// it, across lines; it is drawn under the text and copied without colour
+// codes, a line end between lines. The menus pass the mouse on (uMenu), so
+// it is only ever there when the pointer is free.
+bool sr_ConsoleSelectStart( REAL x, REAL y );   //!< false where there is no text
+void sr_ConsoleSelectDrag( REAL x, REAL y );
+void sr_ConsoleSelectEnd();
+bool sr_ConsoleSelecting();                     //!< a drag is going on
+bool sr_ConsoleHasSelection();
+bool sr_ConsoleOverText( REAL x, REAL y );      //!< over a line of the console's text
+void sr_ConsoleSelectAll();                     //!< every line shown
+void sr_ConsoleSelectClear();
+tString sr_ConsoleSelectedText();               //!< colour codes out, a line end between lines
 
 #ifdef DEDICATED
 void sr_Read_stdin();

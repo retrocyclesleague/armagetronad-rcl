@@ -39,6 +39,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tConfiguration.h"
 #include "rDisplayList.h"
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 static tString sr_centerString;
 static REAL center_r,center_g,center_b,center_fadetime;
 
@@ -48,6 +52,186 @@ static rDisplayListAlphaSensitive sr_consoleDisplayList;
 
 // flag memorizing whether the console already has been rendered this frame
 static bool sr_alreadyDisplayed = false;
+
+// ---- selecting the console's text ----
+// Where every character of the lines on screen was drawn, as the lines were
+// last laid out (when the display list was filled: the same until it is
+// filled again), and when the console was last on the screen.
+static std::vector< rTextField::Placed > sr_consoleLayout;
+static double sr_consoleShownWhen = -100;
+struct rConsoleMark
+{
+    int line, index;
+    bool operator < ( rConsoleMark const & other ) const
+    {
+        return line < other.line || ( line == other.line && index < other.index );
+    }
+};
+static rConsoleMark sr_selectAnchor = { -1, -1 }, sr_selectEnd = { -1, -1 };
+static bool sr_selecting = false;
+static bool sr_selected = false;
+
+// the layout counts while the console is on the screen
+static bool sr_ConsoleLayoutLive()
+{
+    return !sr_consoleLayout.empty() && tSysTimeFloat() - sr_consoleShownWhen < .5;
+}
+
+// the mark (a place between characters) nearest x, y; strict: only on a line
+static bool sr_ConsoleMarkAt( REAL x, REAL y, rConsoleMark & mark, bool strict )
+{
+    if ( !sr_ConsoleLayoutLive() )
+        return false;
+    // the row: the one y is on, or else (not strict) the nearest
+    REAL rowTop = 0, bestDistance = 1E30f;
+    bool found = false;
+    for ( size_t i = 0; i < sr_consoleLayout.size(); ++i )
+    {
+        rTextField::Placed const & p = sr_consoleLayout[i];
+        REAL const distance = y > p.top ? y - p.top : y < p.bottom ? p.bottom - y : 0;
+        if ( distance < bestDistance )
+        {
+            bestDistance = distance;
+            rowTop = p.top;
+            found = true;
+        }
+    }
+    if ( !found || ( strict && bestDistance > 0 ) )
+        return false;
+    // the place on it
+    rTextField::Placed const * first = NULL, * last = NULL;
+    for ( size_t i = 0; i < sr_consoleLayout.size(); ++i )
+    {
+        rTextField::Placed const & p = sr_consoleLayout[i];
+        if ( std::fabs( p.top - rowTop ) > 1E-5f )
+            continue;
+        if ( !first || p.left < first->left )
+            first = &p;
+        if ( !last || p.right > last->right )
+            last = &p;
+        if ( x >= p.left && x < p.right )
+        {
+            mark.line = p.line;
+            mark.index = x < ( p.left + p.right ) * .5f ? p.index : p.index + 1;
+            return true;
+        }
+    }
+    if ( !first )
+        return false;
+    if ( strict && ( x < first->left - .02f || x > last->right + .02f ) )
+        return false;
+    if ( x < first->left )
+    {
+        mark.line = first->line;
+        mark.index = first->index;
+    }
+    else
+    {
+        mark.line = last->line;
+        mark.index = last->index + 1;
+    }
+    return true;
+}
+
+bool sr_ConsoleSelectStart( REAL x, REAL y )
+{
+    rConsoleMark mark;
+    if ( !sr_ConsoleMarkAt( x, y, mark, true ) )
+        return false;
+    sr_selectAnchor = sr_selectEnd = mark;
+    sr_selecting = true;
+    sr_selected = false;
+    return true;
+}
+
+void sr_ConsoleSelectDrag( REAL x, REAL y )
+{
+    rConsoleMark mark;
+    if ( sr_selecting && sr_ConsoleMarkAt( x, y, mark, false ) )
+    {
+        sr_selectEnd = mark;
+        sr_selected = sr_selectAnchor < sr_selectEnd || sr_selectEnd < sr_selectAnchor;
+    }
+}
+
+void sr_ConsoleSelectEnd()
+{
+    sr_selecting = false;
+}
+
+bool sr_ConsoleSelecting()
+{
+    return sr_selecting;
+}
+
+bool sr_ConsoleHasSelection()
+{
+    return sr_selected && sr_ConsoleLayoutLive();
+}
+
+bool sr_ConsoleOverText( REAL x, REAL y )
+{
+    rConsoleMark mark;
+    return sr_ConsoleMarkAt( x, y, mark, true );
+}
+
+void sr_ConsoleSelectAll()
+{
+    if ( !sr_ConsoleLayoutLive() )
+        return;
+    rConsoleMark from = { 1 << 30, 0 }, to = { -1, 0 };
+    for ( size_t i = 0; i < sr_consoleLayout.size(); ++i )
+    {
+        rTextField::Placed const & p = sr_consoleLayout[i];
+        rConsoleMark const at = { p.line, p.index }, after = { p.line, p.index + 1 };
+        if ( at < from )
+            from = at;
+        if ( to < after )
+            to = after;
+    }
+    sr_selectAnchor = from;
+    sr_selectEnd = to;
+    sr_selected = from < to;
+    sr_selecting = false;
+}
+
+void sr_ConsoleSelectClear()
+{
+    sr_selected = false;
+    sr_selecting = false;
+}
+
+// the selection's ends, in order
+static void sr_ConsoleSelection( rConsoleMark & from, rConsoleMark & to )
+{
+    from = sr_selectAnchor < sr_selectEnd ? sr_selectAnchor : sr_selectEnd;
+    to = sr_selectAnchor < sr_selectEnd ? sr_selectEnd : sr_selectAnchor;
+}
+
+// draws the selection under the console's text, as text fields draw theirs
+static void sr_ConsoleDrawSelection()
+{
+    if ( !sr_selected || sr_consoleLayout.empty() )
+        return;
+    rConsoleMark from, to;
+    sr_ConsoleSelection( from, to );
+    RenderEnd();
+    glDisable( GL_TEXTURE_2D );
+    glColor4f( .933f, 1.0f, .255f, .38f );     // the interface's accent, as a band
+    BeginQuads();
+    for ( size_t i = 0; i < sr_consoleLayout.size(); ++i )
+    {
+        rTextField::Placed const & p = sr_consoleLayout[i];
+        rConsoleMark const at = { p.line, p.index };
+        if ( at < from || !( at < to ) )
+            continue;
+        glVertex2f( p.left, p.bottom );
+        glVertex2f( p.right, p.bottom );
+        glVertex2f( p.right, p.top );
+        glVertex2f( p.left, p.top );
+    }
+    RenderEnd();
+}
 
 static void sr_ConsolePerFrame(){
     if (sr_con.autoDisplayAtSwap)
@@ -199,11 +383,15 @@ void rConsole::Render(){
             }
 
             rTextField::SetDefaultColor( tColor(1,1,1) );
+            sr_consoleShownWhen = Time;
 
             if ( sr_consoleDisplayList.Call() )
             {
+                sr_ConsoleDrawSelection();
                 return;
             }
+            sr_consoleLayout.clear();
+            {
             rDisplayListFiller filler( sr_consoleDisplayList );
 
             out.SetIndent(sr_indent);
@@ -220,8 +408,10 @@ void rConsole::Render(){
             for (i=currentTop;i<=currentIn && i<=currentTop+MaxHeight();i++)
                 if (lines[i].Len()>1){
                     rTextField::SetDefaultColor( tColor(1,1,1) );
+                    rTextField::Capture( &sr_consoleLayout, i );
                     out << lines[i];
                     out.ResetColor();
+                    rTextField::Capture( NULL, -1 );
                 }
             if (i<currentIn){
                 // rTextField::SetDefaultColor( tColor(1,.8,.5) );
@@ -241,6 +431,8 @@ void rConsole::Render(){
             {
                 sr_consoleDisplayList.Clear();
             }
+            }
+            sr_ConsoleDrawSelection();
 
         }
 
@@ -248,6 +440,30 @@ void rConsole::Render(){
     }
 }
 
+
+tString sr_ConsoleSelectedText()
+{
+    tString text;
+    if ( !sr_ConsoleHasSelection() )
+        return text;
+    rConsoleMark from, to;
+    sr_ConsoleSelection( from, to );
+    for ( int line = from.line; line <= to.line; ++line )
+    {
+        tString const whole = sr_con.Line( line );
+        int const end = whole.Len() - 1;
+        int const a = line == from.line ? std::max( 0, std::min( end, from.index ) ) : 0;
+        int const b = line == to.line ? std::max( a, std::min( end, to.index ) ) : end;
+        tString piece = tColoredString::RemoveColors( whole.SubStr( a, b - a ) );
+        // the console's own line ends are kept once
+        while ( piece.Len() > 1 && ( piece[ piece.Len() - 2 ] == '\n' || piece[ piece.Len() - 2 ] == '\r' ) )
+            piece = piece.SubStr( 0, piece.Len() - 2 );
+        if ( line > from.line )
+            text << "\n";
+        text << piece;
+    }
+    return text;
+}
 
 int sr_centerMessageCount = 0;
 

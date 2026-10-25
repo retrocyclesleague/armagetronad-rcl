@@ -176,6 +176,27 @@ namespace uRclTheme
     void BeginRow( REAL y, bool selected, bool primary, int control );
     //! the row's surface and its control; on and fraction are the control's state
     void DrawRow( REAL alpha, bool on, REAL fraction );
+    // ---- text being edited: where it was drawn, for the mouse, and its selection ----
+    //! where RowText last drew text being edited (field coordinates)
+    struct EditedField
+    {
+        bool shown;             //!< false until RowText draws edited text again
+        REAL left, right;       //!< where the text starts, and where its box ends
+        REAL y, half;           //!< the line's middle, and half the box's height
+        REAL cellW, cellH;      //!< the text's size
+        int mode;               //!< its rTextField::ColorMode
+    };
+    EditedField const & LastEditedField();
+    void ClearEditedField();
+    //! The selection to draw under the edited text the next RowText draws:
+    //! positions in that text, from before to; from < 0 for none. RowText
+    //! clears it again once it has drawn edited text.
+    void SetEditSelection( int from, int to );
+    //! where position index of text begins, as field has it drawn
+    REAL EditedFieldX( EditedField const & field, char const * text, int index );
+    //! the position in text nearest x, as field has it drawn
+    int EditedFieldIndex( EditedField const & field, char const * text, REAL x );
+
     //! A row's text. kind is positive for a label, negative for a value and
     //! zero for an action. x is where the menu put it, y its centre.
     void RowText( int kind, REAL x, REAL y, char const * text, bool selected, REAL alpha,

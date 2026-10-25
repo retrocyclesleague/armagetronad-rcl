@@ -537,6 +537,9 @@ public:
     }
     virtual ~eMenuItemPassword() {}
 
+    // a password is never copied or cut out of its field
+    virtual bool Copyable() const { return false; }
+
     virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0)
     {
         tString* pwback = content;

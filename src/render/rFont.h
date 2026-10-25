@@ -94,6 +94,8 @@ class rTextField{
     bool uiSnap_;                // glyphs sit on whole screen pixels
     REAL lineAdvance_;           // width of everything written to the current line
     std::vector<REAL> starts_;   // where each character of the current line begins
+    std::vector<int> src_;       // for each character of the current line, where it was in the text given (-1: added)
+    int  curSrc_;                // where the character being written was in the text given
     int  blankRun_;              // blanks written in a row
     bool table_;                 // the line has padded columns; keep them on the cell grid
 
@@ -125,6 +127,18 @@ public:
     REAL GetCWidth() const {
         return cwidth;
     }
+
+    //! A character drawn: where on the screen (field coordinates), the
+    //! line it belongs to (as Capture was told) and its place in the text
+    //! that line was written from.
+    struct Placed
+    {
+        REAL left, right, top, bottom;
+        int line, index;
+    };
+    //! Until called again with NULL, every character drawn by any field is
+    //! added to into, as part of line. For selecting the console's text.
+    static void Capture( std::vector< Placed > * into, int line );
     REAL GetCHeight() const {
         return cheight;
     }

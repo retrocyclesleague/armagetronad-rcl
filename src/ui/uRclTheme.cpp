@@ -20,6 +20,7 @@ of the License, or (at your option) any later version.
 
 #include <algorithm>
 #include <math.h>
+#include <string.h>
 #include <vector>
 
 #ifndef DEDICATED
@@ -1090,6 +1091,89 @@ namespace uRclTheme
         }
     }
 
+    namespace
+    {
+        EditedField sr_edited = { false, 0, 0, 0, 0, 0, 0, 0 };
+        int sr_selectFrom = -1, sr_selectTo = -1;
+
+        // Edited text is about to be drawn there: where, for the mouse, and
+        // the selection under it, in the accent as a translucent band.
+        void DrawEdited( char const * text, REAL left, REAL right, REAL y, REAL half, REAL cellW, REAL cellH,
+                         int mode, REAL alpha )
+        {
+            sr_edited.shown = true;
+            sr_edited.left = left;
+            sr_edited.right = right;
+            sr_edited.y = y;
+            sr_edited.half = half;
+            sr_edited.cellW = cellW;
+            sr_edited.cellH = cellH;
+            sr_edited.mode = mode;
+            if ( sr_selectFrom >= 0 && sr_selectTo > sr_selectFrom )
+            {
+                REAL const from = EditedFieldX( sr_edited, text, sr_selectFrom ), to = EditedFieldX( sr_edited, text, sr_selectTo );
+                Rect( from, y + cellH * .5f, to, y - cellH * .5f, accent, .38f * alpha );
+            }
+            sr_selectFrom = sr_selectTo = -1;
+        }
+    }
+
+    EditedField const & LastEditedField()
+    {
+        return sr_edited;
+    }
+
+    void ClearEditedField()
+    {
+        sr_edited.shown = false;
+    }
+
+    void SetEditSelection( int from, int to )
+    {
+        sr_selectFrom = from;
+        sr_selectTo = to;
+    }
+
+    REAL EditedFieldX( EditedField const & field, char const * text, int index )
+    {
+        if ( !text || index <= 0 )
+            return field.left;
+        tString prefix;
+        for ( int i = 0; i < index && text[i]; ++i )
+            prefix << text[i];
+        rTextStyle style( weightRegular, 0, false );
+        return field.left + rTextField::TextWidth( prefix, field.cellW, field.cellH,
+                                                   static_cast< rTextField::ColorMode >( field.mode ) );
+    }
+
+    int EditedFieldIndex( EditedField const & field, char const * text, REAL x )
+    {
+        if ( !text )
+            return 0;
+        int const length = int( strlen( text ) );
+        rTextStyle style( weightRegular, 0, false );
+        rTextField::ColorMode const mode = static_cast< rTextField::ColorMode >( field.mode );
+        int best = 0;
+        REAL bestDistance = 1E30f, before = field.left;
+        tString prefix;
+        for ( int i = 0; i <= length; ++i )
+        {
+            REAL const at = i == 0 ? field.left : field.left + rTextField::TextWidth( prefix, field.cellW, field.cellH, mode );
+            REAL const distance = std::fabs( at - x );
+            if ( distance < bestDistance )
+            {
+                bestDistance = distance;
+                best = i;
+            }
+            if ( at > x && at > before )
+                break;
+            before = at;
+            if ( i < length )
+                prefix << text[i];
+        }
+        return best;
+    }
+
     void RowText( int kind, REAL x, REAL y, char const * text, bool selected, REAL alpha,
                   int cursor, int cursorPos, int colorMode )
     {
@@ -1111,6 +1195,8 @@ namespace uRclTheme
             Cell( sizeSetting, cellW, cellH );
             rTextStyle style( weightRegular, 0, false );
             REAL const start = kind < 0 ? promptValueX_ : left;
+            if ( kind < 0 )
+                DrawEdited( text, start, 1, y, cellH * .5f, cellW, cellH, colorMode, alpha );
             SetTextColor( textPrimary, alpha );
             rTextField field( start, y + cellH * .5f, cellW, cellH );
             field.SetWidth( 1000000 );
@@ -1191,6 +1277,7 @@ namespace uRclTheme
                 cellW *= shrink;
                 cellH *= shrink;
             }
+            DrawEdited( text, start, ControlRight(), y, H( 13 ), cellW, cellH, mode, alpha );
             SetTextColor( color, alpha );
             rTextField field( start, y + cellH * .5f, cellW, cellH );
             field.SetWidth( 1000000 );
@@ -1319,6 +1406,11 @@ namespace uRclTheme
     void BeginRow( REAL, bool, bool, int ) {}
     void DrawRow( REAL, bool, REAL ) {}
     void RowText( int, REAL, REAL, char const *, bool, REAL, int, int, int ) {}
+    EditedField const & LastEditedField() { static EditedField none = { false, 0, 0, 0, 0, 0, 0, 0 }; return none; }
+    void ClearEditedField() {}
+    void SetEditSelection( int, int ) {}
+    REAL EditedFieldX( EditedField const &, char const *, int ) { return 0; }
+    int EditedFieldIndex( EditedField const &, char const *, REAL ) { return 0; }
     void DrawHelp( tString const &, REAL ) {}
     void DrawScrollMarks( bool, bool, REAL ) {}
     int DrawDialog( tString const &, tString const &, int, REAL ) { return 0; }

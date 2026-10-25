@@ -42,6 +42,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 #include <deque>
+#include <functional>
+#include <vector>
 
 #include "defs.h"
 
@@ -100,6 +102,8 @@ protected:
     void ActivateSelected();
     void EnterMenuMouseMode();
     void LeaveMenuMouseMode();
+    //! the console's text under the menu, selected with the mouse; true if the event was that
+    bool ConsoleSelectionEvent( SDL_Event const & event );
 
     int                  savedCursorState_;
     int                  savedMouseGrab_;
@@ -316,6 +320,9 @@ public:
     //! The mouse clicked the row at x. Returns false to have the row entered
     //! as the enter key would.
     virtual bool Click(REAL){return false;}
+    //! The right mouse button was pressed on the row at x, y (field
+    //! coordinates). Returns false to have it go back, as it does elsewhere.
+    virtual bool RightClick(REAL, REAL){return false;}
 
 protected:
     void SetColor( bool selected, REAL alpha );            //!< Sets the color of text output for this menuitem
@@ -586,6 +593,29 @@ protected:
 
     // color mode used for rendering
     rTextField::ColorMode colorMode_;
+
+    // A selection: from selectAnchor_ to the cursor, either way round;
+    // -1 for none. The mouse drags one out, double-clicks a word; Shift with
+    // the keys that move the cursor makes one too.
+    int      selectAnchor_;
+    bool     dragging_;                 //!< the left button holds a selection being dragged out
+    double   lastClick_;                //!< when the left button last went down on the text
+    int      lastClickAt_;              //!< and where
+    uRclTheme::EditedField field_;      //!< where the text was drawn last, for the mouse
+
+    bool HasSelection() const;
+    void Selection( int & from, int & to ) const;   //!< from <= to
+    void DeleteSelection();
+    tString Selected() const;
+    void Insert( tString const & text );            //!< over the selection, at the cursor
+    void SelectAll();
+    void Copy();
+    void Cut();
+    void Paste();
+    bool OverField( REAL x, REAL y ) const;         //!< field coordinates
+    int IndexAt( REAL x ) const;
+    bool MouseEvent( SDL_Event &e );
+    void OpenContextMenu( REAL x, REAL y );
 public:
     uMenuItemString(uMenu *M,const tOutput& desc,
                     const tOutput& help,tString &c, int maxLength = 1024 );
@@ -596,6 +626,12 @@ public:
     virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0);
 
     virtual bool Event(SDL_Event &e);
+
+    //! whether what is typed may be copied out (a password's may not)
+    virtual bool Copyable() const { return true; }
+
+    virtual bool Click(REAL x);
+    virtual bool RightClick(REAL x, REAL y);
 
     virtual int Control(){return uRclTheme::Control_Text;}
 
@@ -610,6 +646,27 @@ public:
     {
         return colorMode_;
     }
+};
+
+// A few things to do, at the pointer: what a right click on text offers
+// (cut, copy, paste, select all). The menu it was opened from draws it over
+// itself and hands it every event while it is open; a choice, Escape or a
+// click elsewhere closes it. Entries that do not apply are shown greyed.
+class uContextMenu
+{
+public:
+    struct Entry
+    {
+        tString label;
+        bool enabled;
+        std::function< void() > action;
+    };
+    //! opens it with its top left at x, y (field coordinates), kept on the screen
+    static void Open( REAL x, REAL y, std::vector< Entry > const & entries );
+    static bool IsOpen();
+    static void Close();
+    static void HandleEvent( SDL_Event const & event );
+    static void Render();
 };
 
 //  does not cound for the existance of color codes within string

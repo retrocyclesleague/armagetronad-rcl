@@ -123,7 +123,7 @@ libtron_a_SOURCES=tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter.cpp tron/gAI
   tron/gRace.h tron/gRace.cpp
 
 libui_a_SOURCES=ui/uInput.cpp ui/uInput.h ui/uInputQueue.cpp ui/uInputQueue.h ui/uMenu.cpp ui/uMenu.h \
-	ui/uRclTheme.cpp ui/uRclTheme.h
+	ui/uRclTheme.cpp ui/uRclTheme.h ui/uClipboard.cpp ui/uClipboard.h ui/uLineEdit.h
 endif
 
 # library include dependency structure. Watch out, don't create circular include dependencies.

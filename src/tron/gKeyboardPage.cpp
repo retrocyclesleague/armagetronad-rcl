@@ -36,6 +36,7 @@ void sg_KeyboardPage(){}
 #include "uInput.h"
 #include "uMenu.h"
 #include "uRclTheme.h"
+#include "uLineEdit.h"
 #include "gHud.h"
 
 #include <algorithm>
@@ -298,7 +299,9 @@ private:
     int category_;          // the group listed
     std::string search_;
     int typing_;            // 0 nothing, -1 the search box, n an instant chat's message
-    std::string typed_;     // the message being typed
+    uLineEdit edit_;        // the message being typed
+    REAL editLeft_;         // where its text starts
+    REAL TypedWidth( std::string const & piece ) const;     //!< in the page's units, as the message is drawn
     int clash_;             // a pick waiting for a yes: the doing, -1 for none
     REAL scroll_;
     REAL mouseX_, mouseY_;
@@ -312,7 +315,7 @@ private:
 };
 
 gKeyboardPage::gKeyboardPage()
-    : uMenu( tOutput(), false ), tab_( 0 ), selected_( -1 ), category_( Group_Riding ), typing_( 0 ), clash_( -1 ),
+    : uMenu( tOutput(), false ), tab_( 0 ), selected_( -1 ), category_( Group_Riding ), typing_( 0 ), editLeft_( 0 ), clash_( -1 ),
       scroll_( 0 ), mouseX_( -1 ), mouseY_( -1 ), iso_( sg_KeyboardLayoutIso() != 0 ), row_( this ),
       k_( 1 ), left_( 0 ), top_( 0 )
 {
@@ -539,13 +542,19 @@ void gKeyboardPage::StopTyping( bool keep )
         ePlayer * player = ePlayer::PlayerConfig( 0 );
         if ( player && typing_ <= MAX_INSTANT_CHAT )
         {
-            player->instantChatString[ typing_ - 1 ] = tString( typed_.c_str() );
+            player->instantChatString[ typing_ - 1 ] = tString( edit_.text.c_str() );
             st_SaveConfig();
         }
     }
     typing_ = 0;
-    typed_.clear();
+    edit_.Set( "" );
 }
+
+REAL gKeyboardPage::TypedWidth( std::string const & piece ) const
+{
+    return TextWidth( piece.c_str(), 15 * k_, 400 ) / W( 1 );
+}
+
 
 // ---- drawing ----
 
@@ -771,10 +780,24 @@ void gKeyboardPage::DrawPicker( REAL alpha )
             std::string message;
             if ( typing_ == d.chat )
             {
-                message = typed_;
-                if ( fmod( tSysTimeFloat(), 1.0 ) < .55 )
-                    message += "|";
+                // the message being typed: its selection under it, the cursor where it is
+                message = edit_.text;
                 Outline( fl, rt + S( 8 ), fr, rb - S( 8 ), accent, alpha, 2 );
+                editLeft_ = fl + S( 12 );
+                int from, to;
+                edit_.Selection( from, to );
+                if ( from < to )
+                    Box( editLeft_ + TypedWidth( message.substr( 0, from ) ), rt + S( 14 ),
+                         editLeft_ + TypedWidth( message.substr( 0, to ) ), rb - S( 14 ), accent, .38f * alpha, 0 );
+                if ( fmod( tSysTimeFloat(), 1.0 ) < .55 )
+                {
+                    REAL const at = editLeft_ + TypedWidth( message.substr( 0, edit_.cursor ) );
+                    Box( at, rt + S( 14 ), at + S( 2 ), rb - S( 14 ), textPrimary, alpha, 0 );
+                }
+                if ( !message.empty() )
+                    Label( editLeft_, ( rt + rb ) * .5f, 15, 400, textPrimary, alpha, message.c_str(), -1, fr - fl - S( 24 ) );
+                AddHit( fl, rt, fr, rb, Spot_Message, d.chat );
+                continue;
             }
             else if ( player && d.chat <= MAX_INSTANT_CHAT )
                 message = static_cast< char const * >( player->instantChatString[ d.chat - 1 ] );
@@ -839,12 +862,32 @@ void gKeyboardPage::RenderExtras( REAL alpha )
 
 void gKeyboardPage::HandleEvent( SDL_Event event )
 {
+    // an open right-click menu has every event until it closes
+    if ( uContextMenu::IsOpen() )
+    {
+        uContextMenu::HandleEvent( event );
+        return;
+    }
+
     REAL const scale = Scale();
     switch ( event.type )
     {
     case SDL_MOUSEMOTION:
         mouseX_ = event.motion.x / scale;
         mouseY_ = event.motion.y / scale;
+        // a selection dragged out over the message being typed
+        if ( typing_ > 0 && edit_.dragging )
+        {
+            if ( event.motion.state & SDL_BUTTON( SDL_BUTTON_LEFT ) )
+                edit_.Drag( edit_.IndexAt( mouseX_, editLeft_, [this]( std::string const & piece ) { return float( TypedWidth( piece ) ); } ) );
+            else
+                edit_.dragging = false;
+        }
+        return;
+
+    case SDL_MOUSEBUTTONUP:
+        if ( event.button.button == SDL_BUTTON_LEFT )
+            edit_.dragging = false;
         return;
 
     case SDL_KEYDOWN:
@@ -852,9 +895,19 @@ void gKeyboardPage::HandleEvent( SDL_Event event )
         SDL_keysym const & key = event.key.keysym;
 
         // typing: the keys go to the text
+        if ( typing_ > 0 )
+        {
+            if ( key.sym == SDLK_ESCAPE )
+                StopTyping( false );
+            else if ( key.sym == SDLK_RETURN || key.sym == SDLK_KP_ENTER )
+                StopTyping( true );
+            else if ( !edit_.Key( key ) )
+                su_GlobalKey( key.sym );        // the screenshot key still takes a picture
+            return;
+        }
         if ( typing_ != 0 )
         {
-            std::string & text = typing_ == -1 ? search_ : typed_;
+            std::string & text = search_;
             if ( key.sym == SDLK_ESCAPE )
             {
                 if ( typing_ == -1 )
@@ -940,6 +993,18 @@ void gKeyboardPage::HandleEvent( SDL_Event event )
                 Select( event.button.button == SDL_BUTTON_WHEELUP ? SDLK_MOUSE_BUTTON_4 : SDLK_MOUSE_BUTTON_5 );
             return;
         }
+        bool const onTyped = typing_ > 0 && hit && hit->spot == Spot_Message && hit->value == typing_;
+        if ( onTyped && event.button.button == SDL_BUTTON_RIGHT )
+        {
+            edit_.OpenMenu( X( x ), Y( y ) );
+            return;
+        }
+        if ( onTyped && event.button.button == SDL_BUTTON_LEFT )
+        {
+            edit_.Press( edit_.IndexAt( x, editLeft_, [this]( std::string const & piece ) { return float( TypedWidth( piece ) ); } ) );
+            return;
+        }
+
         // the middle and right buttons pressed outside the picker are those keys
         if ( event.button.button != SDL_BUTTON_LEFT )
         {
@@ -985,7 +1050,7 @@ void gKeyboardPage::HandleEvent( SDL_Event event )
             {
                 ePlayer const * const player = ePlayer::PlayerConfig( 0 );
                 typing_ = hit->value;
-                typed_ = player && typing_ <= MAX_INSTANT_CHAT ? static_cast< char const * >( player->instantChatString[ typing_ - 1 ] ) : "";
+                edit_.Set( player && typing_ <= MAX_INSTANT_CHAT ? static_cast< char const * >( player->instantChatString[ typing_ - 1 ] ) : "" );
             }
             break;
         case Spot_Replace:

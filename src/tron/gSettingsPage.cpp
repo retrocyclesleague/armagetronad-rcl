@@ -51,6 +51,7 @@ void sg_RclSettingsAdvanced( uMenu * ){}
 #include "uInput.h"
 #include "uMenu.h"
 #include "uRclTheme.h"
+#include "uLineEdit.h"
 
 #include <algorithm>
 #include <cmath>
@@ -374,7 +375,11 @@ private:
     int tab_;
     int at_[ Tab_Count ];   // the row each tab is on
     int typing_;            // the text row being typed into, -1 none
-    std::string typed_;
+    uLineEdit edit_;        // what it holds while it is typed into
+    REAL editLeft_, editTop_, editRight_, editBottom_;  // the field being typed into, and where its text starts
+    REAL TypedWidth( std::string const & piece ) const;  //!< in the page's units, as the field draws it
+    int TypedAt( REAL x ) const;                         //!< the position in the field nearest x
+    bool OnTyped( REAL x, REAL y ) const;                //!< over the field being typed into
     bool displayChanged_, soundChanged_, nameChanged_;
     int soundQuality_, soundBuffer_;
     bool hudWas_;
@@ -392,6 +397,7 @@ private:
 
 gSettingsPage::gSettingsPage()
     : uMenu( tOutput( "$system_settings_menu_text" ), false ), tab_( Tab_Visual ), typing_( -1 ),
+      editLeft_( 0 ), editTop_( 0 ), editRight_( 0 ), editBottom_( 0 ),
       displayChanged_( false ), soundChanged_( false ), nameChanged_( false ), hudWas_( false ),
       soundQuality_( int( Number( "SOUND_QUALITY" ) ) ), soundBuffer_( int( Number( "SOUND_BUFFER_SHIFT" ) ) ),
       mouseX_( -1 ), mouseY_( -1 ), dragging_( -1 ), fine_( false ), row_( this ),
@@ -906,7 +912,9 @@ void gSettingsPage::Activate( int row )
         if ( r.text )
         {
             typing_ = row;
-            typed_ = static_cast< char const * >( *r.text );
+            edit_.Set( static_cast< char const * >( *r.text ) );
+            edit_.most = r.textMax + 64;
+            edit_.SelectAll();
             MenuSound( Sound_Activate );
         }
         break;
@@ -936,7 +944,7 @@ void gSettingsPage::StopTyping( bool keep )
 {
     if ( typing_ >= 0 && typing_ < int( rows_.size() ) && keep && rows_[ typing_ ].text )
     {
-        tString const now( typed_.c_str() );
+        tString const now( edit_.text.c_str() );
         if ( now != *rows_[ typing_ ].text )
         {
             *rows_[ typing_ ].text = now;
@@ -944,8 +952,24 @@ void gSettingsPage::StopTyping( bool keep )
         }
     }
     typing_ = -1;
-    typed_.clear();
+    edit_.Set( "" );
 }
+
+REAL gSettingsPage::TypedWidth( std::string const & piece ) const
+{
+    return TextWidth( piece.c_str(), 16, 500 ) / W( 1 );
+}
+
+int gSettingsPage::TypedAt( REAL x ) const
+{
+    return edit_.IndexAt( x, editLeft_, [this]( std::string const & piece ) { return float( TypedWidth( piece ) ); } );
+}
+
+bool gSettingsPage::OnTyped( REAL x, REAL y ) const
+{
+    return typing_ >= 0 && x >= editLeft_ - 12 && x <= editRight_ && y >= editTop_ && y <= editBottom_;
+}
+
 
 // What a change asks of the rest of the game, done once it is made: the
 // display started again for the window, its size, vsync and anti-aliasing;
@@ -1191,10 +1215,24 @@ void gSettingsPage::DrawRows( REAL alpha )
             if ( typing_ == int( i ) )
             {
                 FrameRect( X( vx ), Y( ry - 17 ), X( vx + w ), Y( ry + 17 ), 2, accent, a );
-                std::string shown = typed_;
+                // the selection under the text, the cursor where it is
+                editLeft_ = vx + 12;
+                editTop_ = ry - 17;
+                editRight_ = vx + w;
+                editBottom_ = ry + 17;
+                std::string const & shown = edit_.text;
+                int from, to;
+                edit_.Selection( from, to );
+                if ( from < to )
+                    FillRect( X( editLeft_ + TypedWidth( shown.substr( 0, from ) ) ), Y( ry - 11 ),
+                              X( editLeft_ + TypedWidth( shown.substr( 0, to ) ) ), Y( ry + 11 ), accent, .38f * a, 0 );
                 if ( fmod( tSysTimeFloat(), 1.0 ) < .55 )
-                    shown += "|";
-                Text( X( vx + 12 ), Y( ry ), 16, 500, textPrimary, a, shown.c_str(), -1, W( w - 24 ) );
+                {
+                    REAL const at = editLeft_ + TypedWidth( shown.substr( 0, edit_.cursor ) );
+                    FillRect( X( at ), Y( ry - 11 ), X( at + 2 ), Y( ry + 11 ), textPrimary, a, 0 );
+                }
+                if ( !shown.empty() )
+                    Text( X( editLeft_ ), Y( ry ), 16, 500, textPrimary, a, shown.c_str(), -1, W( w - 24 ) );
             }
             else if ( row.text )
                 Text( X( vx + 12 ), Y( ry ), 16, 500, textPrimary, a, ReadableOn( *row.text, sg_setPanel ), -1, W( w - 24 ) );
@@ -1596,12 +1634,27 @@ void gSettingsPage::RenderExtras( REAL alpha )
 
 void gSettingsPage::HandleEvent( SDL_Event event )
 {
+    // an open right-click menu has every event until it closes
+    if ( uContextMenu::IsOpen() )
+    {
+        uContextMenu::HandleEvent( event );
+        return;
+    }
+
     REAL const scale = Scale();
     switch ( event.type )
     {
     case SDL_MOUSEMOTION:
         mouseX_ = event.motion.x / scale;
         mouseY_ = event.motion.y / scale;
+        // a selection dragged out over the field being typed into
+        if ( typing_ >= 0 && edit_.dragging )
+        {
+            if ( event.motion.state & SDL_BUTTON( SDL_BUTTON_LEFT ) )
+                edit_.Drag( TypedAt( mouseX_ ) );
+            else
+                edit_.dragging = false;
+        }
         if ( dragging_ >= 0 )
         {
             if ( event.motion.state & SDL_BUTTON( SDL_BUTTON_LEFT ) )
@@ -1613,7 +1666,10 @@ void gSettingsPage::HandleEvent( SDL_Event event )
 
     case SDL_MOUSEBUTTONUP:
         if ( event.button.button == SDL_BUTTON_LEFT )
+        {
             dragging_ = -1;
+            edit_.dragging = false;
+        }
         return;
 
     case SDL_KEYDOWN:
@@ -1621,18 +1677,12 @@ void gSettingsPage::HandleEvent( SDL_Event event )
         SDL_keysym const & key = event.key.keysym;
         if ( typing_ >= 0 )
         {
-            int const most = rows_[ typing_ ].textMax;
             if ( key.sym == SDLK_ESCAPE )
                 StopTyping( false );
             else if ( key.sym == SDLK_RETURN || key.sym == SDLK_KP_ENTER || key.sym == SDLK_TAB )
                 StopTyping( true );
-            else if ( key.sym == SDLK_BACKSPACE )
-            {
-                if ( !typed_.empty() )
-                    typed_.erase( typed_.size() - 1 );
-            }
-            else if ( key.unicode >= 32 && key.unicode < 256 && int( typed_.size() ) < most + 64 )
-                typed_ += char( key.unicode );
+            else if ( !edit_.Key( key ) )
+                su_GlobalKey( key.sym );        // the screenshot key still takes a picture
             return;
         }
         switch ( key.sym )
@@ -1679,6 +1729,17 @@ void gSettingsPage::HandleEvent( SDL_Event event )
         REAL const x = event.button.x / scale, y = event.button.y / scale;
         mouseX_ = x;
         mouseY_ = y;
+        // the field being typed into: the right button opens its menu, the left places the cursor
+        if ( OnTyped( x, y ) && event.button.button == SDL_BUTTON_RIGHT )
+        {
+            edit_.OpenMenu( X( x ), Y( y ) );
+            return;
+        }
+        if ( OnTyped( x, y ) && event.button.button == SDL_BUTTON_LEFT )
+        {
+            edit_.Press( TypedAt( x ) );
+            return;
+        }
         if ( event.button.button == SDL_BUTTON_RIGHT )
         {
             Settle();

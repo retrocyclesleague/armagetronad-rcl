@@ -36,6 +36,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "math.h"
 #include "uInputQueue.h"
 #include "rConsole.h"
+#include "uClipboard.h"
 #include "uInput.h"
 #include "tDirectories.h"
 //#include "tRecording.h"
@@ -745,6 +746,8 @@ void uMenu::OnEnter(){
                 uRclTheme::DrawHelp(items[selected]->Help(), entrance);
                 disphelp = false;
 
+                uContextMenu::Render();
+
                 if (!prompt)
                     uRclTheme::DrawScrollMarks(
                         YPos(TopRow()) > menuTop-smallborder+1E-4f,
@@ -818,6 +821,9 @@ void uMenu::OnEnter(){
 
     s_globalRepeat = false;
 
+    // a right-click menu opened here does things to this menu's rows
+    uContextMenu::Close();
+
     uCallbackMenuLeave::MenuLeave();
     su_inMenu = false;
 
@@ -835,6 +841,20 @@ void uMenu::OnEnter(){
 void uMenu::HandleEvent( SDL_Event event )
 {
 #ifndef DEDICATED
+    // an open context menu has every event until it closes
+    if (uContextMenu::IsOpen())
+    {
+        uContextMenu::HandleEvent(event);
+        return;
+    }
+
+    // Text in the console over the menu (chat, the console line, any page):
+    // dragged over to select it, copied with Ctrl+C or a right click. Only
+    // where no row is under the pointer and the selected row did not take
+    // the press (a text field takes presses on itself).
+    if (ConsoleSelectionEvent(event))
+        return;
+
     if (!items[selected]->Event(event))
     {
         switch (event.type)
@@ -944,10 +964,24 @@ void uMenu::HandleEvent( SDL_Event event )
             }
 
             case SDL_BUTTON_RIGHT:
+            {
                 s_globalRepeat = false;
                 lastkey = tSysTimeFloat();
+
+                // on a row that offers something there (a text field), that;
+                // anywhere else it goes back
+                REAL const mouseX = MenuMouseX(event.button.x), mouseY = MenuMouseY(event.button.y);
+                const int hit = ItemAt(mouseX, mouseY);
+                if (hit >= 0 && RclStyle() && items[hit]->RightClick(mouseX, mouseY))
+                {
+                    if (selected != hit)
+                        items[hit]->DisplayHelp(false, 0, 0.0f);
+                    selected = hit;
+                    break;
+                }
                 Back();
                 break;
+            }
 
             default:
                 break;
@@ -1005,6 +1039,12 @@ void uMenu::HandleEvent( SDL_Event event )
                 break;
 
             default:
+                if (event.key.keysym.sym == SDLK_c && (event.key.keysym.mod & (KMOD_CTRL | KMOD_META)) &&
+                    sr_ConsoleHasSelection())
+                {
+                    su_ClipboardSet(std::string(static_cast<char const *>(sr_ConsoleSelectedText())));
+                    break;
+                }
                 // let the input subsystem handle events for later processing
                 su_HandleEvent( event, true );
                 break;
@@ -1429,7 +1469,9 @@ uMenuItemString::uMenuItemString(uMenu *M,
                                  const tOutput& help,
                                  tString &c,
                                  int maxLength )
-        :uMenuItem(M,help),description(de),content(&c),cursorPos(0), maxLength_( maxLength ){
+        :uMenuItem(M,help),description(de),content(&c),cursorPos(0), maxLength_( maxLength ),
+         selectAnchor_(-1), dragging_(false), lastClick_(-10), lastClickAt_(-1){
+    field_.shown = false;
     int len=content->Len();
     if (len==0 || (*content)(len-1)!=0)
         (*content)[len]=0;
@@ -1455,17 +1497,494 @@ void uMenuItemString::Render(REAL x,REAL y,
         colorMode = rTextField::COLOR_USE;
 
     DisplayText(x-.02,y,description,selected,alpha,1);
+
+    // the selection under the text, and where the text is, for the mouse
+    int from, to;
+    Selection(from, to);
+    uRclTheme::ClearEditedField();
+    if (selected && from < to)
+        uRclTheme::SetEditSelection(from, to);
     DisplayText(x+.02,y,&((*content)[0]),selected,alpha,-1,cmode,cursorPos, colorMode );
+    uRclTheme::SetEditSelection(-1, -1);
+    if (uRclTheme::LastEditedField().shown)
+        field_ = uRclTheme::LastEditedField();
 #endif
+}
+
+// ---- the console's text under a menu ----
+
+bool uMenu::ConsoleSelectionEvent( SDL_Event const & event )
+{
+    switch (event.type)
+    {
+    case SDL_MOUSEBUTTONDOWN:
+    {
+        if (event.button.button != SDL_BUTTON_LEFT && event.button.button != SDL_BUTTON_RIGHT)
+            return false;
+        REAL const x = MenuMouseX(event.button.x), y = MenuMouseY(event.button.y);
+        // a row under the pointer is the row's
+        if (ItemAt(x, y) >= 0 || !sr_ConsoleOverText(x, y))
+        {
+            if (event.button.button == SDL_BUTTON_LEFT)
+                sr_ConsoleSelectClear();
+            return false;
+        }
+        if (event.button.button == SDL_BUTTON_RIGHT)
+        {
+            std::vector< uContextMenu::Entry > entries(2);
+            entries[0].label = "copy";
+            entries[0].enabled = sr_ConsoleHasSelection();
+            entries[0].action = []() { su_ClipboardSet(std::string(static_cast<char const *>(sr_ConsoleSelectedText()))); };
+            entries[1].label = "select all";
+            entries[1].enabled = true;
+            entries[1].action = []() { sr_ConsoleSelectAll(); };
+            uContextMenu::Open(x, y, entries);
+            return true;
+        }
+        return sr_ConsoleSelectStart(x, y);
+    }
+    case SDL_MOUSEMOTION:
+        if (!sr_ConsoleSelecting())
+            return false;
+        if (event.motion.state & SDL_BUTTON(SDL_BUTTON_LEFT))
+        {
+            sr_ConsoleSelectDrag(MenuMouseX(event.motion.x), MenuMouseY(event.motion.y));
+            return true;
+        }
+        sr_ConsoleSelectEnd();
+        return false;
+    case SDL_MOUSEBUTTONUP:
+        if (!sr_ConsoleSelecting() || event.button.button != SDL_BUTTON_LEFT)
+            return false;
+        sr_ConsoleSelectEnd();
+        return true;
+    default:
+        return false;
+    }
+}
+
+// ---- the context menu: a few things to do, at the pointer ----
+
+namespace
+{
+    struct gContextMenu
+    {
+        bool open;
+        REAL x, y;
+        std::vector< uContextMenu::Entry > entries;
+        int hover;
+    };
+    gContextMenu su_context = { false, 0, 0, std::vector< uContextMenu::Entry >(), -1 };
+
+    // logical pixels
+    REAL const su_contextWidth = 196, su_contextRow = 34, su_contextPad = 6;
+
+    void su_ContextEdges( REAL & left, REAL & top, REAL & right, REAL & bottom )
+    {
+        REAL const width = uRclTheme::W(su_contextWidth);
+        REAL const height = uRclTheme::H(su_contextPad * 2 + su_contextRow * su_context.entries.size());
+        left = std::min(su_context.x, 1 - width - uRclTheme::W(4));
+        top = std::max(su_context.y, -1 + height + uRclTheme::H(4));
+        right = left + width;
+        bottom = top - height;
+    }
+
+    int su_ContextRowAt( REAL x, REAL y )
+    {
+        REAL left, top, right, bottom;
+        su_ContextEdges(left, top, right, bottom);
+        if (x < left || x > right || y > top - uRclTheme::H(su_contextPad) || y < bottom + uRclTheme::H(su_contextPad))
+            return -1;
+        int const row = int((top - uRclTheme::H(su_contextPad) - y) / uRclTheme::H(su_contextRow));
+        return row >= 0 && row < int(su_context.entries.size()) ? row : -1;
+    }
+
+    void su_ContextChoose( int row )
+    {
+        if (row < 0 || row >= int(su_context.entries.size()) || !su_context.entries[row].enabled)
+            return;
+        std::function< void() > const action = su_context.entries[row].action;
+        su_context.open = false;
+        if (action)
+            action();
+    }
+}
+
+void uContextMenu::Open( REAL x, REAL y, std::vector< Entry > const & entries )
+{
+    su_context.open = !entries.empty();
+    su_context.x = x;
+    su_context.y = y;
+    su_context.entries = entries;
+    su_context.hover = -1;
+}
+
+bool uContextMenu::IsOpen()
+{
+    return su_context.open;
+}
+
+void uContextMenu::Close()
+{
+    su_context.open = false;
+}
+
+void uContextMenu::HandleEvent( SDL_Event const & event )
+{
+    switch (event.type)
+    {
+    case SDL_MOUSEMOTION:
+        su_context.hover = su_ContextRowAt(MenuMouseX(event.motion.x), MenuMouseY(event.motion.y));
+        break;
+    case SDL_MOUSEBUTTONDOWN:
+    {
+        int const row = su_ContextRowAt(MenuMouseX(event.button.x), MenuMouseY(event.button.y));
+        if (event.button.button == SDL_BUTTON_LEFT && row >= 0)
+            su_ContextChoose(row);
+        else
+            su_context.open = false;
+        break;
+    }
+    case SDL_KEYDOWN:
+    {
+        int const count = int(su_context.entries.size());
+        switch (event.key.keysym.sym)
+        {
+        case SDLK_ESCAPE:
+            su_context.open = false;
+            break;
+        case SDLK_UP:
+        case SDLK_DOWN:
+        {
+            int const by = event.key.keysym.sym == SDLK_UP ? -1 : 1;
+            int row = su_context.hover;
+            for (int k = 0; k < count; ++k)
+            {
+                row = row < 0 ? (by > 0 ? 0 : count - 1) : (row + by + count) % count;
+                if (su_context.entries[row].enabled)
+                    break;
+            }
+            su_context.hover = row;
+            break;
+        }
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+        case SDLK_SPACE:
+            su_ContextChoose(su_context.hover);
+            break;
+        default:
+            // a key with a job of its own (the screenshot) still does it
+            su_GlobalKey(event.key.keysym.sym);
+            break;
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void uContextMenu::Render()
+{
+    if (!su_context.open)
+        return;
+    REAL left, top, right, bottom;
+    su_ContextEdges(left, top, right, bottom);
+    uRclTheme::FillRect(left, top, right, bottom, uRclTheme::surfaceRaised, 1, 6);
+    uRclTheme::FrameRect(left, top, right, bottom, 1, uRclTheme::borderStrong, 1);
+    for (size_t i = 0; i < su_context.entries.size(); ++i)
+    {
+        uContextMenu::Entry const & entry = su_context.entries[i];
+        REAL const rowTop = top - uRclTheme::H(su_contextPad + su_contextRow * i);
+        REAL const rowBottom = rowTop - uRclTheme::H(su_contextRow);
+        if (int(i) == su_context.hover && entry.enabled)
+        {
+            uRclTheme::FillRect(left + uRclTheme::W(4), rowTop, right - uRclTheme::W(4), rowBottom, uRclTheme::surfaceSelected, 1, 4);
+            uRclTheme::FillRect(left + uRclTheme::W(4), rowTop, left + uRclTheme::W(7), rowBottom, uRclTheme::accent, 1);
+        }
+        uRclTheme::Text(left + uRclTheme::W(16), (rowTop + rowBottom) * .5f, 15, 500,
+                        entry.enabled ? uRclTheme::textPrimary : uRclTheme::textSecondary,
+                        entry.enabled ? 1.f : .45f, entry.label);
+    }
+}
+
+// ---- selecting, the clipboard, and the mouse ----
+
+bool uMenuItemString::HasSelection() const
+{
+    int from, to;
+    Selection(from, to);
+    return from < to;
+}
+
+void uMenuItemString::Selection( int & from, int & to ) const
+{
+    int const end = content->Len() - 1;
+    if (selectAnchor_ < 0 || selectAnchor_ > end || selectAnchor_ == cursorPos)
+    {
+        from = to = cursorPos;
+        return;
+    }
+    from = std::min(selectAnchor_, cursorPos);
+    to = std::min(end, std::max(selectAnchor_, cursorPos));
+}
+
+tString uMenuItemString::Selected() const
+{
+    int from, to;
+    Selection(from, to);
+    return content->SubStr(from, to - from);
+}
+
+void uMenuItemString::DeleteSelection()
+{
+    int from, to;
+    Selection(from, to);
+    selectAnchor_ = -1;
+    if (from >= to)
+        return;
+    content->RemoveSubStr(from, to - from);
+    cursorPos = from;
+}
+
+void uMenuItemString::Insert( tString const & text )
+{
+    DeleteSelection();
+    tString piece;
+    for (int i = 0; i < text.Len() && text[i]; ++i)
+    {
+        // one line: what a paste brings in after a line end is kept, the end itself goes
+        char const c = text[i];
+        if (c == '\n' || c == '\r' || c == '\t')
+            piece << ' ';
+        else if (static_cast<unsigned char>(c) >= 32)
+            piece << c;
+    }
+    // as much as there is room for
+    int len = content->Len() - 1;
+    if (dynamic_cast<uMenuItemColorLine *>(this))
+        len = tColoredString::RemoveColors(*content).Len() - 1;
+    int const room = std::max(0, maxLength_ - len);
+    if (piece.Len() - 1 > room)
+        piece = piece.SubStr(0, room);
+    tString const before = content->SubStr(0, cursorPos), after = content->SubStr(cursorPos);
+    *content = before + piece + after;
+    cursorPos += piece.Len() - 1;
+}
+
+void uMenuItemString::SelectAll()
+{
+    selectAnchor_ = 0;
+    cursorPos = content->Len() - 1;
+}
+
+void uMenuItemString::Copy()
+{
+    if (Copyable() && HasSelection())
+        su_ClipboardSet(std::string(static_cast<char const *>(Selected())));
+}
+
+void uMenuItemString::Cut()
+{
+    if (!Copyable() || !HasSelection())
+        return;
+    Copy();
+    DeleteSelection();
+}
+
+void uMenuItemString::Paste()
+{
+    std::string text;
+    if (su_ClipboardGet(text) && !text.empty())
+        Insert(tString(text.c_str()));
+}
+
+bool uMenuItemString::OverField( REAL x, REAL y ) const
+{
+    return field_.shown && x >= field_.left - uRclTheme::W(14) && x <= field_.right &&
+           y <= field_.y + field_.half && y >= field_.y - field_.half;
+}
+
+int uMenuItemString::IndexAt( REAL x ) const
+{
+    int const at = uRclTheme::EditedFieldIndex(field_, &((*content)[0]), x);
+    return std::max(0, std::min(content->Len() - 1, at));
+}
+
+// the word around position at: its first position and the one after it
+static void su_WordAt( tString const & text, int at, int & from, int & to )
+{
+    int const end = text.Len() - 1;
+    from = to = std::min(at, end);
+    if (from < end && isspace(static_cast<unsigned char>(text[from])))
+    {
+        to = from + 1;
+        return;
+    }
+    while (from > 0 && !isspace(static_cast<unsigned char>(text[from - 1])))
+        --from;
+    while (to < end && !isspace(static_cast<unsigned char>(text[to])))
+        ++to;
+}
+
+bool uMenuItemString::MouseEvent( SDL_Event &e )
+{
+    if (!menu || !menu->RclStyle())
+        return false;
+    switch (e.type)
+    {
+    case SDL_MOUSEBUTTONDOWN:
+    {
+        REAL const x = MenuMouseX(e.button.x), y = MenuMouseY(e.button.y);
+        if (e.button.button == SDL_BUTTON_RIGHT)
+            return RightClick(x, y);
+        if (e.button.button != SDL_BUTTON_LEFT || !OverField(x, y))
+            return false;
+        Click(x);
+        return true;
+    }
+    case SDL_MOUSEMOTION:
+        if (!dragging_)
+            return false;
+        if (!(e.motion.state & SDL_BUTTON(SDL_BUTTON_LEFT)))
+        {
+            dragging_ = false;
+            return false;
+        }
+        if (selectAnchor_ < 0)
+            selectAnchor_ = cursorPos;
+        cursorPos = IndexAt(MenuMouseX(e.motion.x));
+        return true;
+    case SDL_MOUSEBUTTONUP:
+        if (e.button.button == SDL_BUTTON_LEFT)
+            dragging_ = false;
+        return false;
+    default:
+        return false;
+    }
+}
+
+bool uMenuItemString::Click( REAL x )
+{
+    if (!field_.shown)
+        return false;
+    int const at = IndexAt(x);
+    double const now = tSysTimeFloat();
+    if (now - lastClick_ < .35 && std::abs(at - lastClickAt_) <= 1)
+    {
+        // a double click: the word there
+        int from, to;
+        su_WordAt(*content, at, from, to);
+        selectAnchor_ = from;
+        cursorPos = to;
+        lastClick_ = -10;
+        dragging_ = false;
+        return true;
+    }
+    lastClick_ = now;
+    lastClickAt_ = at;
+    cursorPos = at;
+    selectAnchor_ = at;
+    dragging_ = true;
+    return true;
+}
+
+bool uMenuItemString::RightClick( REAL x, REAL y )
+{
+    if (!OverField(x, y))
+        return false;
+    OpenContextMenu(x, y);
+    return true;
+}
+
+void uMenuItemString::OpenContextMenu( REAL x, REAL y )
+{
+    bool const some = HasSelection(), copyable = Copyable();
+    std::vector< uContextMenu::Entry > entries(4);
+    entries[0].label = "cut";
+    entries[0].enabled = some && copyable;
+    entries[0].action = [this]() { Cut(); };
+    entries[1].label = "copy";
+    entries[1].enabled = some && copyable;
+    entries[1].action = [this]() { Copy(); };
+    entries[2].label = "paste";
+    entries[2].enabled = true;
+    entries[2].action = [this]() { Paste(); };
+    entries[3].label = "select all";
+    entries[3].enabled = content->Len() > 1;
+    entries[3].action = [this]() { SelectAll(); };
+    dragging_ = false;
+    uContextMenu::Open(x, y, entries);
 }
 
 bool uMenuItemString::Event(SDL_Event &e){
 #ifndef DEDICATED
+    if (MouseEvent(e))
+        return true;
     if (e.type!=SDL_KEYDOWN)
         return false;
     bool ret=true;
     SDL_keysym &c=e.key.keysym;
     SDLMod mod = c.mod;
+
+    // select all, copy, cut and paste: Command on the Mac, Ctrl elsewhere
+#if defined (MACOSX)
+    bool const command = (mod & KMOD_META) != 0;
+#else
+    bool const command = (mod & KMOD_CTRL) != 0 && !(mod & KMOD_ALT);
+#endif
+    if (command)
+    {
+        switch (c.sym)
+        {
+        case SDLK_a:
+            SelectAll();
+            return true;
+        case SDLK_c:
+            // with nothing selected here, the console's selection may be what is meant
+            if (!HasSelection())
+                return false;
+            Copy();
+            return true;
+        case SDLK_x:
+            Cut();
+            return true;
+        case SDLK_v:
+            Paste();
+            return true;
+        default:
+            break;
+        }
+    }
+
+    // Shift with a key that moves the cursor selects as it moves; without
+    // it a selection goes, Left and Right going to its ends
+    bool const shift = (mod & KMOD_SHIFT) != 0;
+    bool const moving = c.sym == SDLK_LEFT || c.sym == SDLK_RIGHT || c.sym == SDLK_HOME || c.sym == SDLK_END;
+    if (moving && !shift && HasSelection() && !(mod & (KMOD_CTRL | KMOD_ALT | KMOD_META)) &&
+        (c.sym == SDLK_LEFT || c.sym == SDLK_RIGHT))
+    {
+        int from, to;
+        Selection(from, to);
+        cursorPos = c.sym == SDLK_LEFT ? from : to;
+        selectAnchor_ = -1;
+        return true;
+    }
+    int const anchorBefore = moving && shift ? (selectAnchor_ >= 0 && HasSelection() ? selectAnchor_ : cursorPos) : -1;
+    if (moving && !shift)
+        selectAnchor_ = -1;
+
+    // what is typed, deleted or killed replaces the selection
+    if (HasSelection() && !moving)
+    {
+        if (c.sym == SDLK_BACKSPACE || c.sym == SDLK_DELETE)
+        {
+            DeleteSelection();
+            return true;
+        }
+        if (32 <= c.unicode && c.unicode < 256 && !(mod & (KMOD_CTRL | KMOD_META)))
+            DeleteSelection();
+    }
     bool moveWordLeft, moveWordRight, deleteWordLeft, deleteWordRight, moveBeginning, moveEnd, killForwards, pasteText;
     moveWordLeft = moveWordRight = deleteWordLeft = deleteWordRight = moveBeginning = moveEnd = killForwards = pasteText = false;
 
@@ -1560,47 +2079,7 @@ bool uMenuItemString::Event(SDL_Event &e){
         content->RemoveSubStr(cursorPos,content->Len()-1-cursorPos);
     }
     else if (pasteText) {
-#ifndef WIN32
-        #ifdef MACOSX
-            #define CMD_CLIPBOARD_PASTE "pbpaste"
-        #else
-            #define CMD_CLIPBOARD_PASTE "xclip -selection clipboard -o"
-        #endif
-        std::unique_ptr<FILE, decltype(&pclose)> clip(popen(CMD_CLIPBOARD_PASTE, "r"), pclose);
-        if( clip )
-#else
-        if (OpenClipboard(0))
-#endif
-        {
-#ifdef WIN32
-            HANDLE hClipboardData = GetClipboardData(CF_TEXT);
-            char *pchData = (char*)GlobalLock(hClipboardData);
-            tString cData(pchData);
-#else
-            tString cData;
-            char buf[128];
-            while( std::fgets(buf, 128, clip.get()) )
-            {
-                cData << buf;
-            }
-            
-            cData = st_UTF8ToLatin1( cData );
-#endif
-
-            tString oContent(*content);
-            tString aContent = oContent.SubStr(0, cursorPos);
-            tString bContent = oContent.SubStr(cursorPos);
-
-            tString nContent = aContent + cData + bContent;
-
-            *content = nContent;
-            cursorPos += cData.Len()-1;
-
-#ifdef WIN32
-            GlobalUnlock(hClipboardData);
-            CloseClipboard();
-#endif
-        }
+        Paste();
     }
     else if (c.sym == SDLK_LEFT) {
         if (cursorPos > 0) {
@@ -1657,6 +2136,10 @@ bool uMenuItemString::Event(SDL_Event &e){
 
     if (cursorPos<0)    cursorPos=0;
     if (cursorPos > content->Len()-1) cursorPos=content->Len()-1;
+
+    // a move with Shift leaves the selection from where it began
+    if (anchorBefore >= 0)
+        selectAnchor_ = anchorBefore == cursorPos ? -1 : anchorBefore;
 
     return ret;
 #else
@@ -1719,6 +2202,7 @@ bool uMenuItemStringWithHistory::Event(SDL_Event &e)
             m_HistoryPos++;
             *content = m_History[m_HistoryPos];
             cursorPos = content->Len() - 1;
+            selectAnchor_ = -1;
         }
 
         ret = true;
@@ -1732,6 +2216,7 @@ bool uMenuItemStringWithHistory::Event(SDL_Event &e)
             m_HistoryPos--;
             *content = m_History[m_HistoryPos];
             cursorPos = content->Len() - 1;
+            selectAnchor_ = -1;
         }
 
         ret = true;

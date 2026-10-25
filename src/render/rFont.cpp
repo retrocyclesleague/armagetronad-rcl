@@ -350,6 +350,16 @@ REAL rTextField::TextWidth( const char * text, REAL cwidth, REAL cheight, ColorM
     return length * cwidth;
 }
 
+// what rTextField::Capture asked for
+static std::vector< rTextField::Placed > * sr_capture = NULL;
+static int sr_captureLine = -1;
+
+void rTextField::Capture( std::vector< Placed > * into, int line )
+{
+    sr_capture = into;
+    sr_captureLine = line;
+}
+
 rTextField::rTextField(REAL Left,REAL Top,
                        REAL Cwidth,REAL Cheight,
                        rFont *f)
@@ -357,7 +367,7 @@ rTextField::rTextField(REAL Left,REAL Top,
         left(Left),top(Top),cwidth(Cwidth),cheight(Cheight),
         F(f),x(0),y(0),realx(0),cursor(0),cursorPos(0),
         ui_(0),uiPixelW_(0),uiPixelH_(0),uiTracking_(0),uiBaseline_(0),uiSnap_(false),
-        lineAdvance_(0),blankRun_(0),table_(false){
+        lineAdvance_(0),curSrc_(-1),blankRun_(0),table_(false){
     if ( cwidth*sr_screenWidth < sr_bigFontThresholdWidth*2 || cheight*sr_screenHeight < sr_bigFontThresholdHeight*2 )
         F=&rFont::s_defaultFontSmall;
     if (cwidth*sr_screenWidth <= sr_smallFontThresholdWidth*2 + 1E-4)
@@ -553,6 +563,17 @@ void rTextField::FlushLine(int len,bool newline){
                 cursor_y=lineTop;
             }
             if (i<len){
+                if ( sr_capture && realx < static_cast< int >( src_.size() ) && src_[realx] >= 0 )
+                {
+                    Placed placed;
+                    placed.left = l;
+                    placed.right = left + ( realx + 1 < x ? starts_[realx + 1] : lineAdvance_ );
+                    placed.top = lineTop;
+                    placed.bottom = lineTop - cheight;
+                    placed.line = sr_captureLine;
+                    placed.index = src_[realx];
+                    sr_capture->push_back( placed );
+                }
                 if ( uiSnap_ )
                     l = sr_SnapToPixel( l, sr_viewportPixelWidth );
                 rUiFont::Quad( face, buffer[realx], l, baseline, uiPixelW_, uiPixelH_ );
@@ -659,6 +680,17 @@ void rTextField::FlushLine(int len,bool newline){
                 cursor_y=t;
             }
             if (i<len){
+                if ( sr_capture && realx < static_cast< int >( src_.size() ) && src_[realx] >= 0 )
+                {
+                    Placed placed;
+                    placed.left = l;
+                    placed.right = l + cwidth;
+                    placed.top = t;
+                    placed.bottom = t - cheight;
+                    placed.line = sr_captureLine;
+                    placed.index = src_[realx];
+                    sr_capture->push_back( placed );
+                }
                 F->Render(buffer[realx],l,t,l+cwidth,t-cheight);
                 realx++;
             }
@@ -723,6 +755,9 @@ inline void rTextField::WriteChar(unsigned char c)
             if ( blankRun_ >= 3 )
                 table_ = true;
         }
+        if ( static_cast< int >( src_.size() ) <= x )
+            src_.resize( x + 32, -1 );
+        src_[x] = curSrc_;
         buffer[x++]=c;
         break;
     }
@@ -768,6 +803,7 @@ rTextField & rTextField::operator<<(unsigned char c){
 rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
 {
 #ifndef DEDICATED
+    char const * const base = c;
     // run through string
     while (*c!='\0')
     {
@@ -816,6 +852,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
             if ( overflow )
             {
                 // no. Skip to the next line
+                curSrc_ = -1;
                 WriteChar('\n');
                 c++;
                 for ( int i = parIndent-1; i >= 0; --i )
@@ -831,6 +868,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
         if ( ui_ ? ( x > 0 && *c != '\n' && lineAdvance_ + CharAdvance(*c) > width * cwidth )
                  : ( x >= width ) )
         {
+            curSrc_ = -1;
             WriteChar('\n');
             cursorPos += 1;
         }
@@ -862,7 +900,10 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
             {
                 // write color code out
                 for(int i = 7; i >= 0; --i)
+                {
+                    curSrc_ = int( c - base );
                     WriteChar(*(c++));
+                }
             }
 
             FlushLine(false);
@@ -872,9 +913,11 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
         else
         {
             // normal operation: add char
+            curSrc_ = int( c - base );
             WriteChar(*(c++));
         }
     }
+    curSrc_ = -1;
 
     RenderEnd( true );
 #endif
