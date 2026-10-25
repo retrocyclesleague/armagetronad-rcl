@@ -44,6 +44,18 @@ extern float sr_chatLayer;
 //! latest: lets the game give a new one a sound.
 extern int sr_centerMessageCount;
 tString const & sr_CenterMessageText();
+
+//! (RCL) Where the RCL HUD's chat block puts the console's lines
+//! (gRclHud::PlaceConsole sets it every frame): their top left corner and
+//! width in field coordinates and the cell size of their text. Placed lines
+//! have no dark band behind them but a soft shadow under them; hidden leaves
+//! them out (the centre message stays). Not on: the console as it always was.
+struct rConsolePlacement
+{
+    bool on, hidden;
+    REAL left, top, width, cwidth, cheight;
+};
+extern rConsolePlacement sr_consolePlacement;
 #endif
 
 class rConsole:public tConsole{

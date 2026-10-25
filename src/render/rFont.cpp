@@ -245,6 +245,10 @@ REAL rTextField::GetStyleTracking(){ return sr_styleTracking; }
 void rTextField::SetShadow( bool shadow ){ sr_styleShadow = shadow; }
 bool rTextField::GetShadow(){ return sr_styleShadow; }
 
+static bool sr_styleSoftShadow = false;
+void rTextField::SetSoftShadow( bool soft ){ sr_styleSoftShadow = soft; }
+bool rTextField::GetSoftShadow(){ return sr_styleSoftShadow; }
+
 void rTextField::SetFixedWidth( bool fixedWidth ){ sr_fixedWidth = fixedWidth; }
 bool rTextField::GetFixedWidth(){ return sr_fixedWidth; }
 
@@ -528,7 +532,34 @@ void rTextField::FlushLine(int len,bool newline){
             rUiFont::Select( face );
             sr_lastSelected = 0;
 
-            if( sr_textShadow && sr_styleShadow && !ink && (
+            // (RCL) the soft shadow: two layers down and to the right, the
+            // nearer one darker, whole screen pixels apart
+            bool const soft = sr_styleSoftShadow && !ink && sr_alphaBlend && !color_.IsDark();
+            if ( soft )
+            {
+                REAL const px = 2.0f / ( sr_viewportPixelWidth > 0 ? sr_viewportPixelWidth : 1920 );
+                REAL const py = 2.0f / ( sr_viewportPixelHeight > 0 ? sr_viewportPixelHeight : 1080 );
+                REAL const step = sr_viewportPixelHeight > 1200 ? 1.5f : 1;
+                static REAL const depth[2] = { 2, 1 };
+                static REAL const strength[2] = { .28f, .5f };
+                for ( int layer = 0; layer < 2; ++layer )
+                {
+                    REAL const d = floorf( depth[ layer ] * step + .5f );
+                    glColor4f( 0, 0, 0, strength[ layer ] * blendColor_.a_ * a );
+                    BeginQuads();
+                    for ( i = 0; i < len; ++i )
+                    {
+                        REAL l = left + starts_[realx + i];
+                        if ( uiSnap_ )
+                            l = sr_SnapToPixel( l, sr_viewportPixelWidth );
+                        rUiFont::Quad( face, buffer[realx + i], l + d * px, baseline - d * py,
+                                       uiPixelW_, uiPixelH_ );
+                    }
+                    RenderEnd(true);
+                }
+            }
+
+            if( !soft && sr_textShadow && sr_styleShadow && !ink && (
                 ( color_.IsDark() && (sr_textShadow&1) ) ||
                 (!color_.IsDark() && (sr_textShadow&2) )
             ))

@@ -266,6 +266,14 @@ static tConfItem<int> sr_indentConf("CONSOLE_INDENT",sr_indent);
 float sr_chatLayer = 0.5;
 static tConfItem<float> sr_chatLayerConf("CHAT_LAYER",sr_chatLayer);
 
+rConsolePlacement sr_consolePlacement = { false, false, -.95f, .99f, 1.9f, 0, 0 };
+
+static bool sr_SamePlacement( rConsolePlacement const & a, rConsolePlacement const & b )
+{
+    return a.on == b.on && a.hidden == b.hidden && a.left == b.left && a.top == b.top &&
+           a.width == b.width && a.cwidth == b.cwidth && a.cheight == b.cheight;
+}
+
 namespace
 {
 static tConfigMigration migrate([](tString const &savedInVersion){
@@ -365,20 +373,34 @@ void rConsole::Render(){
                 lastTimeout=Time;
             }
 
-            rTextField out(rTextField::Pixelize(-.95f,W),rTextField::Pixelize(.99f,H),rCWIDTH_CON,rCHEIGHT_CON);//,&rFont::s_defaultFontSmall);
-            out.SetWidth(static_cast<int>(1.9f/out.GetCWidth()));
+            // (RCL) the HUD's chat block: the lines where it is, as large as
+            // it is, with no band behind them
+            rConsolePlacement const place = sr_consolePlacement;
+            bool const placed = place.on && place.cwidth > 0 && place.cheight > 0;
+            if ( placed && place.hidden )
+            {
+                rTextField::SetDefaultColor( tColor(1,1,1) );
+                return;
+            }
+
+            rTextField out(rTextField::Pixelize(placed ? place.left : -.95f,W),rTextField::Pixelize(placed ? place.top : .99f,H),
+                           placed ? place.cwidth : rCWIDTH_CON,placed ? place.cheight : rCHEIGHT_CON);//,&rFont::s_defaultFontSmall);
+            out.SetWidth(static_cast<int>((placed ? place.width : 1.9f)/out.GetCWidth()));
 
             static int lastTop = currentTop;
             static int lastIn  = currentIn;
             REAL predictBottom = lastBottom - ( lastTop - currentTop + currentIn - lastIn ) * out.GetCHeight();
 
-            // the list holds the text in the colours it was first drawn in
+            // the list holds the text in the colours it was first drawn in,
+            // where it was first drawn
             static bool lastInk = sr_cleanInk;
-            if ( lastTop != currentTop || lastIn != currentIn || lastInk != sr_cleanInk )
+            static rConsolePlacement lastPlace = place;
+            if ( lastTop != currentTop || lastIn != currentIn || lastInk != sr_cleanInk || !sr_SamePlacement( lastPlace, place ) )
             {
                 lastTop = currentTop;
                 lastIn  = currentIn;
                 lastInk = sr_cleanInk;
+                lastPlace = place;
                 sr_consoleDisplayList.Clear();
             }
 
@@ -397,13 +419,15 @@ void rConsole::Render(){
             out.SetIndent(sr_indent);
 
             // ink on the clean arena's pale sky needs no plate behind it
-            if( sr_alphaBlend && sr_chatLayer > 0 && !sr_cleanInk && predictBottom < out.GetTop() )
+            if( !placed && sr_alphaBlend && sr_chatLayer > 0 && !sr_cleanInk && predictBottom < out.GetTop() )
             {
                 RenderEnd();
                 glColor4f(0, 0, 0, sr_chatLayer);
                 glRectf(-1,predictBottom-.4*out.GetCHeight(),1,1);
             }
 
+            bool const softWas = rTextField::GetSoftShadow();
+            rTextField::SetSoftShadow( placed );
             int i;
             for (i=currentTop;i<=currentIn && i<=currentTop+MaxHeight();i++)
                 if (lines[i].Len()>1){
@@ -417,6 +441,7 @@ void rConsole::Render(){
                 // rTextField::SetDefaultColor( tColor(1,.8,.5) );
                 out << tColoredString::ColorString( 1,.8,.5) << "       v   v   v   v   v   v   v   v   v\n";
             }
+            rTextField::SetSoftShadow( softWas );
 
 
             int over=out.Lines()-Height();
