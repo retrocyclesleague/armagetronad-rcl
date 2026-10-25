@@ -579,6 +579,27 @@ namespace uRclTheme
         glShadeModel( shading );
     }
 
+    void Slider( REAL left, REAL right, REAL y, REAL fraction, Color const & track, Color const & fill,
+                 REAL alpha, bool hot )
+    {
+        // 6 logical pixels thick, the knob 18 across (22 hot)
+        REAL const half = 3 * Scale() / PixelH() * 2;
+        REAL const f = fraction < 0 ? 0 : fraction > 1 ? 1 : fraction;
+        REAL const at = left + ( right - left ) * f;
+        Pill( left, y + half, right, y - half, track, alpha );
+        if ( at > left )
+            Pill( left, y + half, at, y - half, fill, alpha );
+        Dot( at, y, hot ? 22 : 18, fill, alpha );
+    }
+
+    REAL SliderAt( REAL left, REAL right, REAL x )
+    {
+        if ( !( right > left ) )
+            return 0;
+        REAL const f = ( x - left ) / ( right - left );
+        return f < 0 ? 0 : f > 1 ? 1 : f;
+    }
+
     namespace
     {
         // sRGB to linear light and back
@@ -1285,6 +1306,8 @@ namespace uRclTheme
     void FillRect( REAL, REAL, REAL, REAL, Color const &, REAL, REAL ) {}
     void Dot( REAL, REAL, REAL, Color const &, REAL ) {}
     void Pill( REAL, REAL, REAL, REAL, Color const &, REAL ) {}
+    void Slider( REAL, REAL, REAL, REAL, Color const &, Color const &, REAL, bool ) {}
+    REAL SliderAt( REAL, REAL, REAL ) { return 0; }
     tString ReadableOn( tString const & text, Color const &, REAL ) { return text; }
     Color ReadableColour( Color const & color, Color const &, REAL ) { return color; }
     void FrameRect( REAL, REAL, REAL, REAL, int, Color const &, REAL ) {}

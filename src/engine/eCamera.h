@@ -194,6 +194,10 @@ public:
 
     virtual REAL SpeedMultiplier() const { return 1; }
 
+    //! whether the time step keeps the camera inside the arena and its view
+    //! clear (Bound); a camera filming a scene with no arena does not
+    virtual bool KeepsInArena() const { return true; }
+
     eCoord CenterCamDir() const;
     eCoord CenterCamTop() const;
     eCoord CenterCamPos() const;

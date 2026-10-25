@@ -153,6 +153,14 @@ namespace uRclTheme
     //! A pill: a rectangle (field coordinates) whose ends are half circles
     //! as tall as it is, its edge as round as a dot's.
     void Pill( REAL left, REAL top, REAL right, REAL bottom, Color const & color, REAL alpha );
+    //! A slider along a row: its track from left to right at y (field
+    //! coordinates), filled from the left up to the value (fraction, 0 to 1)
+    //! and a round knob there, larger while hot (under the pointer or
+    //! dragged). Where a click or a drag at x puts the value: SliderAt.
+    void Slider( REAL left, REAL right, REAL y, REAL fraction, Color const & track, Color const & fill,
+                 REAL alpha, bool hot = false );
+    //! the value, 0 to 1, a slider from left to right has at x
+    REAL SliderAt( REAL left, REAL right, REAL x );
 
     // ---- drawing a menu frame, in this order ----
     //! A live scene (game or replay) was drawn behind the menu this frame. hold

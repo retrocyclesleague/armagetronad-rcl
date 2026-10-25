@@ -35,6 +35,7 @@ void sg_RclSettingsAdvanced( uMenu * ){}
 #include "ePlayer.h"
 #include "eSound.h"
 #include "gCamera.h"
+#include "gCameraPreview.h"
 #include "gColourStudio.h"
 #include "gCycle.h"
 #include "gHud.h"
@@ -133,10 +134,12 @@ void SetNumber( char const * name, double value )
 enum Tab { Tab_Player, Tab_Controls, Tab_Camera, Tab_Visual, Tab_Audio, Tab_Account, Tab_Advanced, Tab_Count };
 char const * const sg_tabName[ Tab_Count ] = { "player", "controls", "camera", "visual", "audio", "account", "advanced" };
 
-enum Kind { Kind_Section, Kind_Chips, Kind_Step, Kind_Text, Kind_Action, Kind_Presets };
+enum Kind { Kind_Section, Kind_Chips, Kind_Step, Kind_Text, Kind_Action, Kind_Presets, Kind_Slider };
 
 // what the preview shows while the row is selected
-enum Show { Show_Scene, Show_Bike, Show_Detail, Show_Corner, Show_WallStart, Show_Glow, Show_Shadow, Show_Floor, Show_Arena };
+enum Show { Show_Scene, Show_Bike, Show_Detail, Show_Corner, Show_WallStart, Show_Glow, Show_Shadow, Show_Floor, Show_Arena,
+            // the camera tab's: what the game's camera is filmed doing
+            Show_CamChase, Show_CamTurn, Show_CamGlance, Show_CamGlanceTurn };
 
 // the shapes some choices are drawn with
 enum Icon { Icon_None, Icon_Sharp, Icon_Subtle, Icon_Round };
@@ -165,8 +168,14 @@ struct Row
     tString * text;                     // text rows
     int textMax;
     Show show;
+    // sliders: the value and what sets it, its range, a step and a fine step
+    // (Shift), and how it reads
+    std::function< double() > number;
+    std::function< void( double ) > setNumber;
+    double low, high, by, fine;
+    std::function< std::string( double ) > format;
 
-    Row(): kind( Kind_Section ), column( 0 ), text( 0 ), textMax( 16 ), show( Show_Scene ){}
+    Row(): kind( Kind_Section ), column( 0 ), text( 0 ), textMax( 16 ), show( Show_Scene ), low( 0 ), high( 1 ), by( .1 ), fine( .01 ){}
 
     bool Selectable() const { return kind != Kind_Section; }
     bool Enabled() const { return !enabled || enabled(); }
@@ -237,6 +246,54 @@ std::string Fixed( double value, int decimals )
     return text;
 }
 
+// a slider over a value: from low to high, by a step, or a fine one with Shift
+Row SliderRow( char const * key, char const * label, double low, double high, double by, double fine,
+            std::function< double() > const & number, std::function< void( double ) > const & setNumber,
+            std::function< std::string( double ) > const & format, Show show )
+{
+    Row row;
+    row.kind = Kind_Slider;
+    row.key = key;
+    row.label = label;
+    row.low = low;
+    row.high = high;
+    row.by = by;
+    row.fine = fine;
+    row.number = number;
+    row.setNumber = setNumber;
+    row.format = format;
+    row.show = show;
+    return row;
+}
+
+// a whole number, or with a tenth where it has one
+std::string Distance( double v )
+{
+    return std::fabs( v - std::floor( v + .5 ) ) < .05 ? Fixed( v, 0 ) : Fixed( v, 1 );
+}
+
+// A distance setting (the camera's back and rise), as it is
+Row DistanceSlider( char const * key, char const * label, char const * setting, double low, double high, Show show )
+{
+    std::string const name( setting );
+    return SliderRow( key, label, low, high, 1, .1,
+                   [name]() { return Number( name.c_str() ); },
+                   [name]( double v ) { SetNumber( name.c_str(), v ); },
+                   Distance, show );
+}
+
+// A pitch setting: kept as the slope the camera looks along (-.75 is down
+// at 37 degrees), set and read in degrees down from level
+Row PitchSlider( char const * key, char const * label, char const * setting, Show show )
+{
+    std::string const name( setting );
+    static const double toDegrees = 57.29577951308232;
+    return SliderRow( key, label, 5, 70, 1, .2,
+                   [name]() { return std::atan( -Number( name.c_str() ) ) * toDegrees; },
+                   [name]( double degrees ) { SetNumber( name.c_str(), -std::tan( degrees / toDegrees ) ); },
+                   []( double degrees ) { return Distance( degrees ) + "\xb0"; }, show );
+}
+
 // ---- presets: the rows they set (the look choices are never theirs) ----
 
 struct Preset
@@ -279,7 +336,7 @@ struct Hit
     REAL left, top, right, bottom;
     int what, row, choice;
 };
-enum { Hit_Tab, Hit_Chip, Hit_Row, Hit_Step };
+enum { Hit_Tab, Hit_Chip, Hit_Row, Hit_Step, Hit_Slider };
 
 class gSettingsPage: public uMenu
 {
@@ -323,6 +380,9 @@ private:
     bool hudWas_;
     std::vector< Hit > hits_;
     REAL mouseX_, mouseY_;
+    int dragging_;          // the slider row the mouse drags, -1 none
+    bool fine_;             // Shift held at the key that moves a slider
+    void SlideTo( int row, REAL x );
     gSettingsRow row_;
 
     // where things are this frame (logical pixels)
@@ -334,7 +394,7 @@ gSettingsPage::gSettingsPage()
     : uMenu( tOutput( "$system_settings_menu_text" ), false ), tab_( Tab_Visual ), typing_( -1 ),
       displayChanged_( false ), soundChanged_( false ), nameChanged_( false ), hudWas_( false ),
       soundQuality_( int( Number( "SOUND_QUALITY" ) ) ), soundBuffer_( int( Number( "SOUND_BUFFER_SHIFT" ) ) ),
-      mouseX_( -1 ), mouseY_( -1 ), row_( this ),
+      mouseX_( -1 ), mouseY_( -1 ), dragging_( -1 ), fine_( false ), row_( this ),
       width_( 1920 ), previewLeft_( 0 ), previewTop_( 0 ), previewRight_( 0 ), previewBottom_( 0 ), column2_( 640 ), first_( 300 )
 {
     SetStyle( uMenuStyle_RclOverlay );
@@ -351,6 +411,7 @@ gSettingsPage::gSettingsPage()
 
 gSettingsPage::~gSettingsPage()
 {
+    sg_CameraPreviewClose();
     rGPUTimer::Want( false );
     sg_hudHeld = hudWas_;
     sg_settingsTab = tab_;
@@ -406,30 +467,68 @@ void gSettingsPage::Build()
         break;
     case Tab_Camera:
     {
+        // the camera behind the bike: how far back, how high, how far down
+        // it looks, and how much further off it goes with speed (both
+        // distances' share of the speed, scaled together: 100% is the
+        // shipped .5 back and .4 up for every unit of speed)
+        rows_.push_back( Section( "chase" ) );
+        rows_.push_back( DistanceSlider( "back", "back", "CAMERA_CUSTOM_BACK", 2, 40, Show_CamChase ) );
+        rows_.push_back( DistanceSlider( "rise", "rise", "CAMERA_CUSTOM_RISE", 1, 40, Show_CamChase ) );
+        rows_.push_back( PitchSlider( "pitch", "pitch", "CAMERA_CUSTOM_PITCH", Show_CamChase ) );
+        rows_.push_back( SliderRow( "speed pull", "speed pull", 0, 200, 10, 1,
+                                 []() { return Number( "CAMERA_CUSTOM_BACK_FROMSPEED" ) / .5 * 100; },
+                                 []( double percent )
+        {
+            SetNumber( "CAMERA_CUSTOM_BACK_FROMSPEED", .5 * percent / 100 );
+            SetNumber( "CAMERA_CUSTOM_RISE_FROMSPEED", .4 * percent / 100 );
+        }, []( double percent ) { return Fixed( percent, 0 ) + "%"; }, Show_CamChase ) );
+
+        rows_.push_back( Section( "turns" ) );
         Row turn = Chips( "turn", "after a turn", "CAMERA_CUSTOM_TURN_SPEED",
                           std::vector< Choice >{ Choice( "slow" ), Choice( "smooth" ), Choice( "quick" ), Choice( "with the bike" ) },
                           std::vector< double >{ 4, 12, 40, 1000 } );
         turn.get = []() -> int { REAL const v = se_CameraTurnSpeed(); REAL const all[4] = { 4, 12, 40, 1000 };
                                  for ( int i = 0; i < 4; ++i ) if ( std::fabs( v - all[i] ) < 1E-3f ) return i; return -1; };
         turn.set = []( int i ) { REAL const all[4] = { 4, 12, 40, 1000 }; if ( i >= 0 && i < 4 ) se_CameraTurnSpeed() = all[i]; };
+        turn.show = Show_CamTurn;
         rows_.push_back( turn );
         Row bike = Chips( "bike turn", "bike's turn", "", std::vector< Choice >{ Choice( "smooth" ), Choice( "instant" ) }, std::vector< double >() );
+        bike.show = Show_CamTurn;
         bike.get = []() -> int { return sg_CycleTurnEase() > 0 ? 0 : 1; };
         bike.set = []( int i ) { sg_CycleTurnEase() = i == 0 ? .02f : 0; };
         rows_.push_back( bike );
+
+        rows_.push_back( Section( "glance" ) );
         Row snap = Chips( "glance move", "glancing", "", std::vector< Choice >{ Choice( "swings" ), Choice( "snaps" ) }, std::vector< double >() );
+        snap.show = Show_CamGlance;
         snap.get = []() -> int { return se_CameraGlanceSnap() ? 1 : 0; };
         snap.set = []( int i ) { se_CameraGlanceSnap() = i == 1; };
         rows_.push_back( snap );
         Row hold = Chips( "glance turns", "turning while glancing", "", std::vector< Choice >{ Choice( "follows" ), Choice( "keeps" ) }, std::vector< double >() );
+        hold.show = Show_CamGlanceTurn;
         hold.get = []() -> int { return se_CameraGlanceHold() ? 1 : 0; };
         hold.set = []( int i ) { se_CameraGlanceHold() = i == 1; };
         rows_.push_back( hold );
         Row like = Chips( "glance view", "glance camera", "", std::vector< Choice >{ Choice( "own" ), Choice( "as playing" ) }, std::vector< double >() );
         like.get = []() -> int { return se_CameraGlanceLikePlay() ? 1 : 0; };
         like.set = []( int i ) { se_CameraGlanceLikePlay() = i == 1; };
+        like.show = Show_CamGlance;
         rows_.push_back( like );
+        // the glance camera's own place; "as playing" glances from the chase camera's
+        std::function< bool() > const ownGlance = []() { return !se_CameraGlanceLikePlay(); };
+        Row glanceBack = DistanceSlider( "glance back", "back", "CAMERA_GLANCE_BACK", 2, 40, Show_CamGlance );
+        glanceBack.enabled = ownGlance;
+        rows_.push_back( glanceBack );
+        Row glanceRise = DistanceSlider( "glance rise", "rise", "CAMERA_GLANCE_RISE", 1, 40, Show_CamGlance );
+        glanceRise.enabled = ownGlance;
+        rows_.push_back( glanceRise );
+        Row glancePitch = PitchSlider( "glance pitch", "pitch", "CAMERA_GLANCE_PITCH", Show_CamGlance );
+        glancePitch.enabled = ownGlance;
+        rows_.push_back( glancePitch );
+
+        rows_.push_back( Section( "watching" ) );
         Row views = Chips( "views", "switching views", "", std::vector< Choice >{ Choice( "glide" ), Choice( "cut" ) }, std::vector< double >() );
+        views.show = Show_CamChase;
         views.get = []() -> int { return sg_SpectatorViewGlide() ? 0 : 1; };
         views.set = []( int i ) { sg_SpectatorViewGlide() = i == 0; };
         rows_.push_back( views );
@@ -756,6 +855,17 @@ void gSettingsPage::Adjust( int row, int by )
         MenuSound( Sound_Adjust );
         return;
     }
+    if ( r.kind == Kind_Slider && r.number && r.setNumber )
+    {
+        // by whole steps from where it is, so a step there and back leaves
+        // it as it was (the shipped pitch is not on the steps' grid)
+        double const step = fine_ ? r.fine : r.by;
+        double v = r.number() + by * step;
+        v = std::max( r.low, std::min( r.high, v ) );
+        r.setNumber( v );
+        MenuSound( Sound_Adjust );
+        return;
+    }
     if ( r.kind == Kind_Presets )
     {
         int const now = Preset();
@@ -883,6 +993,17 @@ void gSettingsPage::Measure()
     previewBottom_ = previewTop_ + std::min( REAL( 560 ), ( previewRight_ - previewLeft_ ) * .85f );
     column2_ = 80 + ( previewLeft_ - 40 - 80 ) * .5f + 20;
     first_ = tab_ == Tab_Visual ? 300 : 206;
+    if ( tab_ == Tab_Camera )
+    {
+        // One column of rows; the camera's picture beside it as the screen
+        // has it, the same shape, so what shows is what the game shows.
+        previewLeft_ = 760;
+        REAL const inner = previewRight_ - previewLeft_ - 24;
+        REAL const shape = sr_renderWidth > 0 && sr_renderHeight > 0 ? REAL( sr_renderHeight ) / REAL( sr_renderWidth ) : 9 / 16.f;
+        previewBottom_ = previewTop_ + inner * shape + 24;
+        column2_ = previewLeft_;
+        first_ = 224;
+    }
 }
 
 void gSettingsPage::DrawTabs( REAL alpha )
@@ -973,7 +1094,8 @@ REAL gSettingsPage::DrawChips( Row const & row, int index, REAL x, REAL y, REAL 
 
 void gSettingsPage::DrawRows( REAL alpha )
 {
-    REAL const pitch = 46, sectionGap = 28;
+    bool const camera = tab_ == Tab_Camera;
+    REAL const pitch = camera ? 43 : 46, sectionGap = camera ? 20 : 28, sectionHigh = camera ? 33 : 37;
     REAL y[2] = { first_, first_ };
     REAL const left[2] = { 80, column2_ };
     REAL const room[2] = { column2_ - 40 - 80, previewLeft_ - 40 - column2_ };
@@ -1007,7 +1129,7 @@ void gSettingsPage::DrawRows( REAL alpha )
             if ( y[c] > first_ )
                 y[c] += sectionGap - 6;
             Text( X( x ), Y( y[c] ), 15, 500, sg_setQuiet, alpha, row.label.c_str() );
-            y[c] += 37;
+            y[c] += sectionHigh;
             continue;
         }
 
@@ -1042,6 +1164,24 @@ void gSettingsPage::DrawRows( REAL alpha )
             Hit up = { vx + 30 + w, ry - 16, vx + 60 + w, ry + 16, Hit_Step, int( i ), 1 };
             hits_.push_back( down );
             hits_.push_back( up );
+            break;
+        }
+        case Kind_Slider:
+        {
+            // the track, filled to the value, the knob; the value after it
+            static const REAL length = 300;
+            double const v = row.number ? row.number() : row.low;
+            REAL const f = REAL( ( v - row.low ) / ( row.high - row.low ) );
+            bool const hot = enabled && ( dragging_ == int( i ) || selected ||
+                                          ( mouseX_ >= vx - 12 && mouseX_ <= vx + length + 12 && mouseY_ >= ry - 16 && mouseY_ <= ry + 16 ) );
+            uRclTheme::Slider( X( vx + 9 ), X( vx + length - 9 ), Y( ry ), f, sg_setChip, accent, a, hot );
+            std::string const shown = row.format ? row.format( v ) : Fixed( v, 1 );
+            Text( X( vx + length + 22 ), Y( ry ), 16, 600, enabled ? textPrimary : sg_setQuiet, a, shown.c_str() );
+            if ( enabled )
+            {
+                Hit hit = { vx - 4, ry - 16, vx + length + 4, ry + 16, Hit_Slider, int( i ), 0 };
+                hits_.push_back( hit );
+            }
             break;
         }
         case Kind_Text:
@@ -1419,11 +1559,18 @@ void gSettingsPage::DrawPreview( REAL alpha )
 {
     REAL const l = previewLeft_, t = previewTop_, r = previewRight_, b = previewBottom_;
     FillRect( X( l ), Y( t ), X( r ), Y( b ), sg_setPanel, alpha, 18 );
-    Show show = Show_Scene;
+    Show show = tab_ == Tab_Camera ? Show_CamChase : Show_Scene;
     int const at = at_[ tab_ ];
     if ( at >= 0 && at < int( rows_.size() ) )
         show = rows_[ at ].show;
-    DrawScene( show, l + 12, t + 12, r - 12, b - 12 );
+    if ( tab_ == Tab_Camera )
+    {
+        gCameraShow const plays = show == Show_CamTurn ? gCameraShow_Turn : show == Show_CamGlance ? gCameraShow_Glance :
+                                  show == Show_CamGlanceTurn ? gCameraShow_GlanceTurn : gCameraShow_Chase;
+        sg_CameraPreview( plays, X( l + 12 ), Y( t + 12 ), X( r - 12 ), Y( b - 12 ) );
+    }
+    else
+        DrawScene( show, l + 12, t + 12, r - 12, b - 12 );
     sr_ResetRenderState( true );
 
     // the frame's time on the GPU, the game's own measure, bare
@@ -1439,7 +1586,7 @@ void gSettingsPage::RenderExtras( REAL alpha )
     sr_ResetRenderState( true );
     FillRect( -1, 1, 1, -1, sg_setCanvas, alpha );
 
-    if ( tab_ == Tab_Visual )
+    if ( tab_ == Tab_Visual || tab_ == Tab_Camera )
         DrawPreview( alpha );
     DrawTabs( alpha );
     DrawRows( alpha );
@@ -1455,6 +1602,18 @@ void gSettingsPage::HandleEvent( SDL_Event event )
     case SDL_MOUSEMOTION:
         mouseX_ = event.motion.x / scale;
         mouseY_ = event.motion.y / scale;
+        if ( dragging_ >= 0 )
+        {
+            if ( event.motion.state & SDL_BUTTON( SDL_BUTTON_LEFT ) )
+                SlideTo( dragging_, mouseX_ );
+            else
+                dragging_ = -1;
+        }
+        return;
+
+    case SDL_MOUSEBUTTONUP:
+        if ( event.button.button == SDL_BUTTON_LEFT )
+            dragging_ = -1;
         return;
 
     case SDL_KEYDOWN:
@@ -1496,10 +1655,10 @@ void gSettingsPage::HandleEvent( SDL_Event event )
             Move( 1 );
             return;
         case SDLK_LEFT:
-            Adjust( at_[ tab_ ], -1 );
-            return;
         case SDLK_RIGHT:
-            Adjust( at_[ tab_ ], 1 );
+            fine_ = ( key.mod & KMOD_SHIFT ) != 0;
+            Adjust( at_[ tab_ ], key.sym == SDLK_LEFT ? -1 : 1 );
+            fine_ = false;
             return;
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
@@ -1556,6 +1715,12 @@ void gSettingsPage::HandleEvent( SDL_Event event )
                 at_[ tab_ ] = hit.row;
                 Adjust( hit.row, hit.choice );
                 break;
+            case Hit_Slider:
+                // a click puts the value there, and holding drags it
+                at_[ tab_ ] = hit.row;
+                dragging_ = hit.row;
+                SlideTo( hit.row, x );
+                break;
             case Hit_Row:
                 if ( at_[ tab_ ] != hit.row )
                 {
@@ -1577,6 +1742,24 @@ void gSettingsPage::HandleEvent( SDL_Event event )
         return;
     }
 }
+}
+
+void gSettingsPage::SlideTo( int row, REAL x )
+{
+    if ( row < 0 || row >= int( rows_.size() ) )
+        return;
+    Row & r = rows_[ row ];
+    if ( r.kind != Kind_Slider || !r.setNumber || !r.Enabled() )
+        return;
+    // where the track lies: as DrawRows lays the row out
+    static const REAL length = 300;
+    REAL const vx = 80 + ( tab_ == Tab_Visual ? 165 : 260 );
+    double v = r.low + ( r.high - r.low ) * SliderAt( vx + 9, vx + length - 9, x );
+    v = std::floor( v / r.fine + .5 ) * r.fine;
+    v = std::max( r.low, std::min( r.high, v ) );
+    if ( r.number && std::fabs( r.number() - v ) < r.fine * .5 )
+        return;
+    r.setNumber( v );
 }
 
 void sg_RclSettings()

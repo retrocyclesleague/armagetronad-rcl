@@ -254,10 +254,12 @@ static tSettingItem<REAL> s_frZ("CAMERA_FREE_START_Z", s_startFreeZ);
 
 // custom camera displacement
 // RCL's default external camera sits 20 behind and 20 above the cycle, further
-// off with speed, and looks down at -.75; glancing keeps that position. What
-// the camera really has comes from config/settings_visual.cfg, which is read
-// at every start and sets all of these; the values here are the same ones for
-// a client that runs without it. The server-defined camera below is a
+// off with speed, and looks down at -.75; glancing keeps that position. The
+// distances, heights and pitches are the player's, set in Settings > Camera
+// and kept in user.cfg, so their defaults are these and no shipped config
+// file sets them (settings_visual.cfg is read after user.cfg and would undo
+// the player's choice at every start). The zoom and the reversal factor still
+// come from settings_visual.cfg. The server-defined camera below is a
 // separate set and unchanged.
 static REAL s_customBack = 20, s_customRise = 20, s_customBackSpeed = .5, s_customRiseSpeed = .4 , s_customPitch = -.75, s_customZoom = 0.5, s_customTurnSpeed=4, s_customTurnSpeed180 = 2;
 static REAL s_glanceBack = 20, s_glanceRise = 20, s_glanceBackSpeed = .5, s_glanceRiseSpeed = .4 , s_glancePitch = -.75;
@@ -269,21 +271,22 @@ static REAL s_serverCustomBack = 30, s_serverCustomRise = 20, s_serverCustomBack
 static REAL s_serverGlanceBack = 30, s_serverGlanceRise = 20, s_serverGlanceBackSpeed = 0, s_serverGlanceRiseSpeed = 0, s_serverGlancePitch = -.7;
 
 
-static tSettingItem<REAL> s_iBack("CAMERA_CUSTOM_BACK", s_customBack);
-static tSettingItem<REAL> s_iRise("CAMERA_CUSTOM_RISE", s_customRise);
-static tSettingItem<REAL> s_iBackSpeed("CAMERA_CUSTOM_BACK_FROMSPEED", s_customBackSpeed);
-static tSettingItem<REAL> s_iRiseSpeed("CAMERA_CUSTOM_RISE_FROMSPEED", s_customRiseSpeed);
-static tSettingItem<REAL> s_iPitch("CAMERA_CUSTOM_PITCH", s_customPitch);
+// kept in user.cfg: the Camera tab's sliders set them
+static tConfItem<REAL> s_iBack("CAMERA_CUSTOM_BACK", s_customBack);
+static tConfItem<REAL> s_iRise("CAMERA_CUSTOM_RISE", s_customRise);
+static tConfItem<REAL> s_iBackSpeed("CAMERA_CUSTOM_BACK_FROMSPEED", s_customBackSpeed);
+static tConfItem<REAL> s_iRiseSpeed("CAMERA_CUSTOM_RISE_FROMSPEED", s_customRiseSpeed);
+static tConfItem<REAL> s_iPitch("CAMERA_CUSTOM_PITCH", s_customPitch);
 static tSettingItem<REAL> s_iZoom("CAMERA_CUSTOM_ZOOM", s_customZoom);
 // kept in user.cfg: the Camera page sets it (4, slow, is the shipped camera's)
 static tConfItem<REAL> s_iCustomTurnSpeed("CAMERA_CUSTOM_TURN_SPEED", s_customTurnSpeed);
 static tSettingItem<REAL> s_iCustomTurnSpeed180("CAMERA_CUSTOM_TURN_SPEED_180", s_customTurnSpeed180);
 
-static tSettingItem<REAL> s_iGBack("CAMERA_GLANCE_BACK", s_glanceBack);
-static tSettingItem<REAL> s_iGRise("CAMERA_GLANCE_RISE", s_glanceRise);
-static tSettingItem<REAL> s_iGBackSpeed("CAMERA_GLANCE_BACK_FROMSPEED", s_glanceBackSpeed);
-static tSettingItem<REAL> s_iGRiseSpeed("CAMERA_GLANCE_RISE_FROMSPEED", s_glanceRiseSpeed);
-static tSettingItem<REAL> s_iGPitch("CAMERA_GLANCE_PITCH", s_glancePitch);
+static tConfItem<REAL> s_iGBack("CAMERA_GLANCE_BACK", s_glanceBack);
+static tConfItem<REAL> s_iGRise("CAMERA_GLANCE_RISE", s_glanceRise);
+static tConfItem<REAL> s_iGBackSpeed("CAMERA_GLANCE_BACK_FROMSPEED", s_glanceBackSpeed);
+static tConfItem<REAL> s_iGRiseSpeed("CAMERA_GLANCE_RISE_FROMSPEED", s_glanceRiseSpeed);
+static tConfItem<REAL> s_iGPitch("CAMERA_GLANCE_PITCH", s_glancePitch);
 
 static nSettingItem<REAL> s_iSBack("CAMERA_SERVER_CUSTOM_BACK", s_serverCustomBack);
 static nSettingItem<REAL> s_iSRise("CAMERA_SERVER_CUSTOM_RISE", s_serverCustomRise);
@@ -2974,7 +2977,7 @@ void eCamera::Timestep(REAL ts){
     centerPosLast=centerpos;
 
     // bound camera if that was not already done earlier
-    if (!bound && se_ClampCamera(mode) )
+    if (!bound && se_ClampCamera(mode) && KeepsInArena() )
         Bound( ts );
 }
 
