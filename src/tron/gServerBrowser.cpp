@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gLogo.h"
 #include "gServerFavorites.h"
 #include "gServerHistory.h"
+#include "gMasterFetch.h"
 #include "gFriends.h"
 
 #include "nServerInfo.h"
@@ -53,7 +54,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <vector>
 #include <algorithm>
+#include <fstream>
 #include <map>
+#include <set>
+#include <sstream>
 #include <string>
 #include <string.h>
 #include <ctype.h>
@@ -345,6 +349,86 @@ void gServerBrowser::BrowseMaster()
 
 // the currently active master
 static nServerInfoBase * sg_currentMaster = 0;
+
+// The master servers' list, fetched while the browser shows the one it had
+// (gMasterFetch.h): whether this browsing does that, and which of the
+// fetched lists it has taken in.
+static bool sg_browserFetches = false;
+static int sg_browserListGeneration = 0;
+
+// the servers var/frommaster.srv lists, by what they are connected by and their port
+static std::set< std::string > sg_ListedServers()
+{
+    std::set< std::string > listed;
+    std::ifstream in;
+    if ( !tDirectories::Var().Open( in, "frommaster.srv" ) )
+        return listed;
+    std::string line, connection, port;
+    while ( std::getline( in, line ) )
+    {
+        // the file writes "ServerEnd" with a tab after it, and line ends as the system has them
+        while ( !line.empty() && ( line[ line.size() - 1 ] == '\r' || line[ line.size() - 1 ] == '\t' || line[ line.size() - 1 ] == ' ' ) )
+            line.erase( line.size() - 1 );
+        if ( line == "ServerBegin" )
+        {
+            connection.clear();
+            port.clear();
+            continue;
+        }
+        if ( line == "ServerEnd" )
+        {
+            if ( !connection.empty() && !port.empty() )
+                listed.insert( connection + "\t" + port );
+            continue;
+        }
+        std::string::size_type const tab = line.find( '\t' );
+        if ( tab == std::string::npos )
+            continue;
+        std::string const key = line.substr( 0, tab ), value = line.substr( tab + 1 );
+        if ( key == "connection" )
+            connection = value;
+        else if ( key == "port" )
+            port = value;
+    }
+    return listed;
+}
+
+// A fetched list put in place of var/frommaster.srv: the servers it no
+// longer has leave the browser, and those it has new join it. Those on both
+// keep what they last answered.
+static void sg_TakeFetchedList()
+{
+    std::set< std::string > const listed = sg_ListedServers();
+    if ( listed.empty() )
+        return;
+    nServerInfo * run = nServerInfo::GetFirstServer();
+    while ( run )
+    {
+        nServerInfo * const next = run->Next();
+        std::ostringstream key;
+        key << static_cast< char const * >( run->GetConnectionName() ) << "\t" << run->GetPort();
+        if ( listed.find( key.str() ) == listed.end() )
+            delete run;
+        run = next;
+    }
+    // the new ones are asked who is on, one by one (asking them all again
+    // would start over on the ones being asked)
+    std::set< nServerInfo * > had;
+    for ( nServerInfo * run = nServerInfo::GetFirstServer(); run; run = run->Next() )
+        had.insert( run );
+    nServerInfo::Load( tDirectories::Var(), "frommaster.srv" );
+    std::vector< nServerInfo * > added;
+    for ( nServerInfo * run = nServerInfo::GetFirstServer(); run; run = run->Next() )
+        if ( had.find( run ) == had.end() )
+            added.push_back( run );
+    for ( size_t i = 0; i < added.size(); ++i )
+    {
+        added[i]->SetQueryType( sg_queryType );
+        added[i]->QueryServer();
+    }
+    if ( !added.empty() )
+        continuePoll = true;
+}
 nServerInfoBase * gServerBrowser::CurrentMaster()
 {
     return sg_currentMaster;
@@ -359,27 +443,44 @@ void gServerBrowser::BrowseSpecialMaster( nServerInfoBase * master, char const *
 
     sn_ServerInfoCreator *cback = nServerInfo::SetCreator(&CreateGServer);
 
-    sr_con.autoDisplayAtNewline=true;
-    sr_con.fullscreen=true;
+    // The master servers' own list: the one last fetched shows at once, and
+    // a new one is fetched beside it (gMasterFetch.h) unless one came in a
+    // moment ago. Others, or while recording or playing back: fetched first
+    // over the whole screen, as it always was.
+    sg_browserFetches = !master && ( !prefix || !*prefix ) && gMasterFetch::Possible();
+    if ( sg_browserFetches )
+    {
+        // what the shared list held (the Play page's lobbies) is not saved over the browser's
+        nServerInfo::DeleteAll( false );
+        nServerInfo::Load( tDirectories::Var(), "frommaster.srv" );
+        gMasterFetch::Frame();
+        sg_browserListGeneration = gMasterFetch::Generation();
+        gMasterFetch::StartIfOlder( 60 );
+    }
+    else
+    {
+        sr_con.autoDisplayAtNewline=true;
+        sr_con.fullscreen=true;
 
 #ifndef DEDICATED
-    rSysDep::SwapGL();
-    rSysDep::ClearGL();
-    rSysDep::SwapGL();
-    rSysDep::ClearGL();
+        rSysDep::SwapGL();
+        rSysDep::ClearGL();
+        rSysDep::SwapGL();
+        rSysDep::ClearGL();
 #endif
 
-    bool to=sr_textOut;
-    sr_textOut=true;
+        bool to=sr_textOut;
+        sr_textOut=true;
 
-    nServerInfo::DeleteAll();
-    nServerInfo::GetFromMaster( master, prefix );
-    nServerInfo::Save();
+        nServerInfo::DeleteAll();
+        nServerInfo::GetFromMaster( master, prefix );
+        nServerInfo::Save();
 
-    //  gLogo::SetBig(true);
-    //  gLogo::SetSpinning(false);
+        //  gLogo::SetBig(true);
+        //  gLogo::SetSpinning(false);
 
-    sr_textOut = to;
+        sr_textOut = to;
+    }
 
     tOutput StartHelpTextInternet("$network_master_host_inet_help");
     sg_StartHelpText = &StartHelpTextInternet;
@@ -390,6 +491,7 @@ void gServerBrowser::BrowseSpecialMaster( nServerInfoBase * master, char const *
     nServerInfo::Save();
 
     sg_TalkToMaster = false;
+    sg_browserFetches = false;
 
     nServerInfo::SetCreator(cback);
 
@@ -623,6 +725,18 @@ void gServerMenu::HandleEvent( SDL_Event event )
 void gServerMenu::OnRender()
 {
     uMenu::OnRender();
+
+    // a list fetched meanwhile joins the one shown
+    if ( sg_browserFetches )
+    {
+        gMasterFetch::Frame();
+        if ( sg_browserListGeneration != gMasterFetch::Generation() )
+        {
+            sg_browserListGeneration = gMasterFetch::Generation();
+            sg_TakeFetchedList();
+            Update();
+        }
+    }
 
 #ifndef DEDICATED
     headerDrawn_ = false;
@@ -1105,6 +1219,8 @@ void gServerMenu::RenderColumnHeader( REAL alpha )
         line << "  \xb7  " << emptyServers_ << " empty";
     if ( getFriendsEnabled() )
         line << "  \xb7  " << tOutput( "$friends_enable" );
+    if ( sg_browserFetches && gMasterFetch::Running() )
+        line << "  \xb7  updating the list";
     uRclTheme::Text( uRclTheme::LabelX(), y, sg_labelText, 500, uRclTheme::textSecondary, alpha, line );
 }
 
@@ -2174,8 +2290,15 @@ gServerMenuItem::~gServerMenuItem()
 
 gServerInfo::~gServerInfo()
 {
+    // The row that showed it stays, empty, until the browser makes its rows
+    // anew (gServerMenu::Update, every two seconds and after a change).
+    // Deleting the row here, between two of those, moved the rows about (a
+    // row's destructor keeps the menu's last row last by moving it), and the
+    // next Update then deleted the search and host rows, which live on the
+    // stack: a crash. Servers go between Updates when a fetched list leaves
+    // them out, and when asking again drops the long silent ones.
     if (menuItem)
-        delete menuItem;
+        menuItem->SetServer(NULL);
 }
 
 

@@ -99,6 +99,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gCurveLab.h"
 #include "gServerHistory.h"
 #include "gPickupName.h"
+#include "gMasterFetch.h"
 #include "nSocket.h"
 
 #ifdef KRAWALL_SERVER
@@ -4940,19 +4941,16 @@ class gRclPlayMenu: public uMenu
 {
 public:
     gRclPlayMenu()
-    : uMenu( tOutput( "$rcl_play_text" ), false ), shownFor_( -1 )
+    : uMenu( tOutput( "$rcl_play_text" ), false ), shownFor_( -1 ), listFor_( -1 )
     {
         SetStyle( uMenuStyle_RclFull );
         SetKeyHint( tString( "enter join  \xb7  arrows move  \xb7  esc back" ) );
 
-        // The pickups the browser's list knows of wherever they run, then
-        // every region's pickup lobbies and practice servers. In this order:
-        // an asking that runs out of time before the end of a long list has
-        // asked the pickups first.
-        sg_RclFindPickups();
-        targets_ = sg_rclPickupServers;
-        sg_RclLobbyTargets( sg_rclPickup, sizeof( sg_rclPickup ) / sizeof( sg_rclPickup[0] ), targets_ );
-        sg_RclLobbyTargets( sg_rclPractice, sizeof( sg_rclPractice ) / sizeof( sg_rclPractice[0] ), targets_ );
+        // the pickups are found in the browser's list: a new one is asked
+        // for when that is a few minutes old, and taken in when it comes
+        gMasterFetch::Frame();
+        gMasterFetch::StartIfOlder( 300 );
+        FindTargets();
     }
 
     ~gRclPlayMenu()
@@ -4992,6 +4990,9 @@ private:
     std::vector< Slot > slots_;         //!< one for every row, by its index
     std::vector< gServerHistory::Target > targets_;
     int shownFor_;                      //!< the history's generation the cards of the player's servers show
+    int listFor_;                       //!< the master servers' list (gMasterFetch) the pickups were found in
+
+    void FindTargets();                 //!< the servers to ask who is on: pickups wherever they run, then the lobbies
 };
 
 // a heading over a stretch of cards (or, without words, room under the last); never selected
@@ -5326,9 +5327,28 @@ void gRclPlayMenu::ShowYours()
     }
 }
 
+void gRclPlayMenu::FindTargets()
+{
+    // The pickups the browser's list knows of wherever they run, then
+    // every region's pickup lobbies and practice servers. In this order:
+    // an asking that runs out of time before the end of a long list has
+    // asked the pickups first.
+    listFor_ = gMasterFetch::Generation();
+    sg_RclFindPickups();
+    targets_ = sg_rclPickupServers;
+    sg_RclLobbyTargets( sg_rclPickup, sizeof( sg_rclPickup ) / sizeof( sg_rclPickup[0] ), targets_ );
+    sg_RclLobbyTargets( sg_rclPractice, sizeof( sg_rclPractice ) / sizeof( sg_rclPractice[0] ), targets_ );
+}
+
 void gRclPlayMenu::OnRender()
 {
     uMenu::OnRender();
+
+    // a new list of servers from the master servers: the pickups in it are asked too
+    gMasterFetch::Frame();
+    if ( listFor_ != gMasterFetch::Generation() )
+        FindTargets();
+
     gServerHistory::CountFrame( gServerHistory::Asker_PlayPage, targets_ );
     ShowYours();
 

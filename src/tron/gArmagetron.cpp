@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gGame.h"
 #include "gLogo.h"
 #include "gPriority.h"
+#include "gMasterFetch.h"
 #include "eSound.h"
 #include "rScreen.h"
 #include "rSysdep.h"
@@ -74,6 +75,7 @@ public:
     bool     use_directx_;
     bool     dont_use_directx_;
     bool     check_install_;
+    tString  fetch_master_; //!< this is the copy that fetches the master servers' list (gMasterFetch.h) for the game with this pid
     tString  connect_;      //!< the server to join at start, if any
 
     gMainCommandLineAnalyzer()
@@ -107,6 +109,9 @@ private:
         }
 #ifndef DEDICATED
         else if ( parser.GetOption( connect_, "--connect" ) )
+        {
+        }
+        else if ( parser.GetOption( fetch_master_, "--rcl-fetch-master" ) )
         {
         }
 #endif
@@ -146,6 +151,7 @@ private:
 #endif
         s << "--exportallcfg               : print all configs and settings that can be saved to standard output\n";
         s << "--connect <server>[:<port>]  : join this server at start; the menu follows when the game is left\n";
+        s << "--rcl-fetch-master <pid>     : fetch the master servers' list into var/frommaster-fetch.srv for that game, and exit\n";
 #ifdef WIN32
         s << "--rcl-check-install          : validate the packaged Windows client and exit\n";
 #endif
@@ -744,6 +750,9 @@ int main(int argc,char **argv){
         if ( ! commandLine.Analyse(argc, argv) )
             return 0;
 
+        // where the game's files are, for the copy that fetches the server list
+        gMasterFetch::SetCommandLine( argc, argv );
+
 #if defined(WIN32) && !defined(DEDICATED)
         if (commandLineAnalyzer.check_install_)
             return sg_CheckInstall();
@@ -853,6 +862,15 @@ int main(int argc,char **argv){
                     //		#endif
                 }
             }
+
+#ifndef DEDICATED
+            // --rcl-fetch-master: the copy of the game the browser and the
+            // Play page start to fetch the master servers' list without
+            // waiting for it (gMasterFetch.h). No window opens, and nothing
+            // of the profile is written but the list.
+            if ( commandLineAnalyzer.fetch_master_.Len() > 1 )
+                return gMasterFetch::RunChild( atol( static_cast< char const * >( commandLineAnalyzer.fetch_master_ ) ) );
+#endif
 
             {
                 std::ofstream s;
