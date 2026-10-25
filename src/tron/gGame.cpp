@@ -8266,6 +8266,9 @@ bool gGame::GameLoop(bool input){
     REAL gtime=0;
     REAL time=0;
     se_SyncGameTimer();
+#ifndef DEDICATED
+    rInputLog::GameTimeSynced( se_GameTime() );
+#endif
     if (state==GS_PLAY){
         if ( netstate != sn_GetNetState() )
         {

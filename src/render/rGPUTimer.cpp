@@ -753,10 +753,25 @@ void rInputLog::Key( int sym, bool down )
         fprintf( sr_inputLog, "key %lld %d %d %d\n", rCPUTimer::Now(), sr_frameSerial, sym, down ? 1 : 0 );
 }
 
-void rInputLog::Turn( int dir )
+namespace
+{
+    long long sr_syncAt = 0;
+    double sr_syncGameTime = 0;
+}
+
+void rInputLog::GameTimeSynced( double gameTime )
+{
+    if ( !Enabled() )
+        return;
+    sr_syncAt = rCPUTimer::Now();
+    sr_syncGameTime = gameTime;
+}
+
+void rInputLog::Turn( int dir, double gameTime )
 {
     if ( Enabled() )
-        fprintf( sr_inputLog, "turn %lld %d %d\n", rCPUTimer::Now(), sr_frameSerial, dir );
+        fprintf( sr_inputLog, "turn %lld %d %d %.6f %lld %.6f\n", rCPUTimer::Now(), sr_frameSerial, dir, gameTime,
+                 sr_syncAt, sr_syncGameTime );
 }
 
 void rInputLog::TurnSent( int bytes )
@@ -776,6 +791,18 @@ void rInputLog::AfterSwap()
 {
     if ( !Enabled() )
         return;
+    // RCL_INPUT_LOG_FRAMES=0: keys, turns and packets only, nothing a frame (for long runs)
+    static int frames = -1;
+    if ( frames < 0 )
+    {
+        char const * const want = getenv( "RCL_INPUT_LOG_FRAMES" );
+        frames = ( want && want[0] == '0' ) ? 0 : 1;
+    }
+    if ( !frames )
+    {
+        ++sr_frameSerial;
+        return;
+    }
     long long const now = rCPUTimer::Now();
     int pending = -1;
 #ifdef HAVE_GLEW

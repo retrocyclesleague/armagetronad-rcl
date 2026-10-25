@@ -171,7 +171,11 @@ namespace rInputLog
 {
     bool Enabled();
     void Key( int sym, bool down );
-    void Turn( int dir );
+    //! our own cycle turned, at this game time
+    void Turn( int dir, double gameTime );
+    //! the game's clock was set for the frame: what it said, and when (to
+    //! put a turn's game time on the performance counter)
+    void GameTimeSynced( double gameTime );
     void TurnSent( int bytes );
     //! the frame being made, counted by swaps
     int Frame();

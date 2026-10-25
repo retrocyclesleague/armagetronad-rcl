@@ -4068,7 +4068,7 @@ bool gCycle::DoTurn(int d)
             if (sn_GetNetState() == nCLIENT && Owner() == ::sn_myNetID)
             {
 #ifndef DEDICATED
-                rInputLog::Turn( d );
+                rInputLog::Turn( d, lastTime );
 #endif
                 AddDestination();
                 sg_RclTimelineTurn( d, pos, turns );

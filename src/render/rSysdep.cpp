@@ -588,12 +588,19 @@ static void sr_FrameLog( double beforeSwap )
     static bool checked = false;
     static double last = 0;
     static int lines = 0;
+    // RCL_FRAME_LOG_DETAIL: for long runs, the stages and the GPU's passes
+    // only on frames that took at least this many milliseconds; every other
+    // frame gets its first five fields
+    static double detail = -1;
     if ( !checked )
     {
         checked = true;
         char const * const name = getenv( "RCL_FRAME_LOG" );
         if ( name && *name )
             log = fopen( name, "w" );
+        char const * const only = getenv( "RCL_FRAME_LOG_DETAIL" );
+        if ( only && *only )
+            detail = atof( only );
     }
     if ( !log )
         return;
@@ -603,8 +610,9 @@ static void sr_FrameLog( double beforeSwap )
     {
         fprintf( log, "%.3f %.3f %.3f %.2f %d", now * 1000, ( now - last ) * 1000, ( now - beforeSwap ) * 1000,
                  sr_frameLogGameTime, int( sr_frameLogInPlay ) );
-        rCPUTimer::Write( log );
-        if ( rGPUTimer::Last( rGPUTimer::Pass_World ) >= 0 )
+        if ( detail < 0 || ( now - last ) * 1000 >= detail )
+            rCPUTimer::Write( log );
+        if ( ( detail < 0 || ( now - last ) * 1000 >= detail ) && rGPUTimer::Last( rGPUTimer::Pass_World ) >= 0 )
         {
             fprintf( log, " gpu" );
             for ( int pass = 0; pass < rGPUTimer::Pass_Count; ++pass )
