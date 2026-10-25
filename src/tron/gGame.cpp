@@ -89,6 +89,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <dirent.h>
 #include <sys/stat.h>
 #include <vector>
+#include <deque>
+#include <functional>
+#include <sstream>
 
 #include "gRotation.h"
 #include "gLeague.h"
@@ -2555,6 +2558,91 @@ static const REAL   sg_rclTimelineMoved = .05f;         //!< corrections of our 
 static const double sg_rclTimelineMost  = 50.*1024*1024; //!< the folder's limit, bytes
 static const double sg_rclTimelineDays  = 30;           //!< and the age its files are kept to
 
+// The round timeline's and the lag log's files are written on a thread of
+// their own. In the game's own frame, opening a file (a new one above all,
+// which the virus scanner reads first) and tidying the folder took up to 7 ms
+// (2026-10-25), and the round's first write fell on its first frame after
+// Go. The same is written to the same files in the same order; only not in
+// a frame. Where no thread can be had, it is done at once, as before.
+class gRclFileThread
+{
+public:
+    gRclFileThread(): mutex_( NULL ), cond_( NULL ), thread_( NULL ), stop_( false ), failed_( false ){}
+    ~gRclFileThread(){ Finish(); }
+
+    void Post( std::function< void() > const & job )
+    {
+        if ( !Start() )
+        {
+            job();
+            return;
+        }
+        SDL_mutexP( mutex_ );
+        jobs_.push_back( job );
+        SDL_CondSignal( cond_ );
+        SDL_mutexV( mutex_ );
+    }
+
+    //! everything posted done, the thread gone (it comes again when needed)
+    void Finish()
+    {
+        if ( !thread_ )
+            return;
+        SDL_mutexP( mutex_ );
+        stop_ = true;
+        SDL_CondSignal( cond_ );
+        SDL_mutexV( mutex_ );
+        SDL_WaitThread( thread_, NULL );
+        thread_ = NULL;
+        stop_ = false;
+    }
+
+private:
+    bool Start()
+    {
+        if ( thread_ )
+            return true;
+        if ( failed_ )
+            return false;
+        if ( !mutex_ )
+            mutex_ = SDL_CreateMutex();
+        if ( !cond_ )
+            cond_ = SDL_CreateCond();
+        if ( mutex_ && cond_ )
+            thread_ = SDL_CreateThread( &gRclFileThread::Main, this );
+        failed_ = !thread_;
+        return !failed_;
+    }
+
+    static int Main( void * self )
+    {
+        gRclFileThread & files = *static_cast< gRclFileThread * >( self );
+        for ( ;; )
+        {
+            SDL_mutexP( files.mutex_ );
+            while ( files.jobs_.empty() && !files.stop_ )
+                SDL_CondWait( files.cond_, files.mutex_ );
+            if ( files.jobs_.empty() )
+            {
+                SDL_mutexV( files.mutex_ );
+                return 0;
+            }
+            std::function< void() > const job = files.jobs_.front();
+            files.jobs_.pop_front();
+            SDL_mutexV( files.mutex_ );
+            job();
+        }
+    }
+
+    SDL_mutex * mutex_;
+    SDL_cond * cond_;
+    SDL_Thread * thread_;
+    bool stop_, failed_;
+    std::deque< std::function< void() > > jobs_;
+};
+
+static gRclFileThread sg_rclFiles;
+
 class gRclTimeline
 {
 public:
@@ -2916,17 +3004,28 @@ private:
         written_ = now;
         if ( buffer_.empty() || tRecorder::IsPlayingBack() )
             return;
-        std::ofstream out( path_.c_str(), std::ios::app | std::ios::binary );
-        if ( out )
-            out << buffer_;
+        std::string const path = path_, data = buffer_;
+        sg_rclFiles.Post( [path, data]()
+        {
+            std::ofstream out( path.c_str(), std::ios::app | std::ios::binary );
+            if ( out )
+                out << data;
+        } );
         buffer_.clear();
     }
 
-    // the folder kept to its limits: files past the age go, then the
-    // oldest until the rest are under the size
+    // the folder kept to its limits, on the file thread
     void Tidy() const
     {
-        std::string folder = path_;
+        std::string const path = path_;
+        sg_rclFiles.Post( [path](){ TidyAt( path ); } );
+    }
+
+    // the folder of the file at path: files past the age go, then the
+    // oldest until the rest are under the size
+    static void TidyAt( std::string const & path )
+    {
+        std::string folder = path;
         std::string::size_type const slash = folder.find_last_of( "/\\" );
         if ( slash == std::string::npos )
             return;
@@ -3345,39 +3444,45 @@ private:
         return say;
     }
 
-    //! one line a round, tab separated
+    //! one line a round, tab separated; the file work on the file thread
     void Log( gFigures const & f, bool left ) const
     {
-        // how big the log is; past its limit it starts over and the old one is kept
-        long size = -1;
-        {
-            std::ifstream probe;
-            if ( tDirectories::Var().Open( probe, "rcl-lag.log" ) )
-            {
-                probe.seekg( 0, std::ios::end );
-                size = long( probe.tellg() );
-            }
-        }
-        if ( size > sg_rclLagLogMax )
-        {
-            tString now = tDirectories::Var().GetWritePath( "rcl-lag.log" );
-            tString old = tDirectories::Var().GetWritePath( "rcl-lag.old.log" );
-            remove( old );
-            if ( rename( now, old ) == 0 )
-                size = -1;
-        }
-
-        std::ofstream o;
-        if ( !tDirectories::Var().Open( o, "rcl-lag.log", std::ios::app ) )
-            return;
-        if ( size <= 0 )
-            o << "time\tserver\tround\tseconds_alive\tping_avg_ms\tping_peak_ms\tsent\tresent\tfreezes\tlongest_silence_ms"
-                 "\tsync_late_avg_ms\tsync_late_max_ms\tothers\tothers_spiked\tlong_frames\tlongest_frame_ms\tend\tverdict\n";
+        std::ostringstream o;
         o << st_GetCurrentTime("%Y-%m-%d %H:%M:%S") << '\t' << server_ << '\t' << round_ << '\t' << int( time_ + .5 )
           << '\t' << f.ping << '\t' << f.peak << '\t' << sent_ << '\t' << resent_ << '\t' << freezes_ << '\t' << f.silence
           << '\t' << f.lateAverage << '\t' << f.late << '\t' << f.others << '\t' << f.spiked
           << '\t' << hitches_ << '\t' << f.frame << '\t' << ( left ? "left" : "over" )
           << '\t' << ( f.bad ? "lag" : "clean" ) << '\n';
+        std::string const line = o.str();
+        std::string const now = static_cast< char const * >( tDirectories::Var().GetWritePath( "rcl-lag.log" ) );
+        std::string const old = static_cast< char const * >( tDirectories::Var().GetWritePath( "rcl-lag.old.log" ) );
+        long const most = sg_rclLagLogMax;
+        sg_rclFiles.Post( [line, now, old, most]()
+        {
+            // how big the log is; past its limit it starts over and the old one is kept
+            long size = -1;
+            {
+                std::ifstream probe( now.c_str(), std::ios::binary );
+                if ( probe )
+                {
+                    probe.seekg( 0, std::ios::end );
+                    size = long( probe.tellg() );
+                }
+            }
+            if ( size > most )
+            {
+                remove( old.c_str() );
+                if ( rename( now.c_str(), old.c_str() ) == 0 )
+                    size = -1;
+            }
+            std::ofstream o( now.c_str(), std::ios::app );
+            if ( !o )
+                return;
+            if ( size <= 0 )
+                o << "time\tserver\tround\tseconds_alive\tping_avg_ms\tping_peak_ms\tsent\tresent\tfreezes\tlongest_silence_ms"
+                     "\tsync_late_avg_ms\tsync_late_max_ms\tothers\tothers_spiked\tlong_frames\tlongest_frame_ms\tend\tverdict\n";
+            o << line;
+        } );
     }
 
     tString server_;      //!< the server's name
@@ -8766,6 +8871,8 @@ void sg_EnterGameCleanup()
 #ifndef DEDICATED
     // a round we are leaving in the middle of (or were thrown out of) is logged as far as it got
     sg_rclLag.End( true );
+    // and on the disk before the game goes on
+    sg_rclFiles.Finish();
 #endif
 
     gHighscoresBase::SaveAll();
