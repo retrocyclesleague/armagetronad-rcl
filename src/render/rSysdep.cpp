@@ -748,6 +748,7 @@ void rSysDep::SwapGL(){
 #endif
 
     rInputLog::AfterSwap();
+    rPacing::AfterSwap();
     sr_FrameLog( beforeSwap );
 
     if (sr_screenshotIsPlanned){

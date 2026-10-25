@@ -870,4 +870,153 @@ void rInputLog::AfterSwap()
         fflush( sr_inputLog );
 }
 
+// ---- pacing ----
+
+// RCL_LOW_LATENCY: 0 lets the driver queue frames as it will. 1 waits after
+// each swap until the GPU is through with that frame, so the next one reads
+// its input only once this one is on its way; 2 waits for the frame before
+// it, so one may be queued. In a window with vsync on (measured 2026-10-24,
+// RTX 3090, 120 Hz) the swap already waits for the frame before, so no more
+// than one is ever on its way and this changes nothing; a full screen, where
+// drivers may queue up to three, was not measured. The game plays the same.
+static int sr_lowLatency = 0;
+static tConfItem< int > sr_lowLatencyConf( "RCL_LOW_LATENCY", sr_lowLatency );
+
+// RCL_FRAME_DELAY: milliseconds to wait after each swap (and the low latency
+// wait, if that is on) before the next frame reads its input. With vsync on
+// the swap comes back at the refresh, and a frame begun later is shown at
+// the same refresh with fresher input in it, as long as it is still done in
+// time; too long a delay misses the refresh, and a frame is shown twice.
+// With vsync off it only slows the game down.
+static REAL sr_frameDelay = 0;
+static tConfItem< REAL > sr_frameDelayConf( "RCL_FRAME_DELAY", sr_frameDelay );
+
+// RCL_FPS_CAP: at most this many frames a second, 0 as many as can be made.
+// For vsync off: without a cap the game makes frames it cannot show.
+static int sr_fpsCap = 0;
+static tConfItem< int > sr_fpsCapConf( "RCL_FPS_CAP", sr_fpsCap );
+
+namespace
+{
+#ifdef WIN32
+    // a timer that keeps to well under a millisecond (Windows 10 1803 on)
+    HANDLE sr_Timer()
+    {
+        static HANDLE timer = 0;
+        static bool tried = false;
+        if ( !tried )
+        {
+            tried = true;
+            timer = CreateWaitableTimerExW( NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                            TIMER_ALL_ACCESS );
+        }
+        return timer;
+    }
+#endif
+
+    // until the performance counter says so: slept to near it, then spun
+    void sr_WaitUntil( long long until )
+    {
+        for ( ;; )
+        {
+            long long const now = rCPUTimer::Now();
+            long long const left = until - now;
+            if ( left <= 0 )
+                return;
+#ifdef WIN32
+            if ( left > 1200 )
+            {
+                HANDLE const timer = sr_Timer();
+                if ( timer )
+                {
+                    LARGE_INTEGER due;
+                    due.QuadPart = -( left - 600 ) * 10;    // relative, in 100 ns
+                    if ( SetWaitableTimer( timer, &due, 0, NULL, NULL, FALSE ) )
+                    {
+                        WaitForSingleObject( timer, 1000 );
+                        continue;
+                    }
+                }
+                Sleep( left > 3000 ? 1 : 0 );
+                continue;
+            }
+            YieldProcessor();
+#else
+            if ( left > 1200 )
+                tDelay( static_cast< int >( left - 600 ) );
+#endif
+        }
+    }
+
+#ifdef HAVE_GLEW
+    GLsync sr_pacingFence = 0;
+#endif
+    long long sr_capNext = 0;
+}
+
+void rPacing::AfterSwap()
+{
+    long long fenceWait = 0, delayWait = 0, capWait = 0;
+
+#ifdef HAVE_GLEW
+    if ( sr_lowLatency > 0 && rGLExt::Loaded() && glFenceSync && glClientWaitSync && glDeleteSync )
+    {
+        GLsync const fence = glFenceSync( GL_SYNC_GPU_COMMANDS_COMPLETE, 0 );
+        GLsync wait = fence;
+        if ( sr_lowLatency >= 2 )
+        {
+            // the frame before this one; this one's is kept for the next swap
+            wait = sr_pacingFence;
+            sr_pacingFence = fence;
+        }
+        else if ( sr_pacingFence )
+        {
+            glDeleteSync( sr_pacingFence );
+            sr_pacingFence = 0;
+        }
+        if ( wait )
+        {
+            long long const start = rCPUTimer::Now();
+            // a tenth of a second at most: a GPU that never answers does not hang the game
+            glClientWaitSync( wait, GL_SYNC_FLUSH_COMMANDS_BIT, 100000000 );
+            fenceWait = rCPUTimer::Now() - start;
+            glDeleteSync( wait );
+        }
+    }
+    else if ( sr_pacingFence )
+    {
+        glDeleteSync( sr_pacingFence );
+        sr_pacingFence = 0;
+    }
+#endif
+
+    if ( sr_frameDelay > 0 )
+    {
+        long long const start = rCPUTimer::Now();
+        REAL const ms = sr_frameDelay < 50 ? sr_frameDelay : 50;
+        sr_WaitUntil( start + static_cast< long long >( ms * 1000 ) );
+        delayWait = rCPUTimer::Now() - start;
+    }
+
+    if ( sr_fpsCap > 0 )
+    {
+        long long const period = 1000000 / ( sr_fpsCap > 10 ? sr_fpsCap : 10 );
+        long long const now = rCPUTimer::Now();
+        // a frame late by more than one of them starts the count anew
+        if ( sr_capNext <= 0 || now - sr_capNext > period )
+            sr_capNext = now;
+        else
+        {
+            sr_WaitUntil( sr_capNext );
+            capWait = rCPUTimer::Now() - now;
+        }
+        sr_capNext += period;
+    }
+    else
+        sr_capNext = 0;
+
+    if ( rInputLog::Enabled() && ( fenceWait || delayWait || capWait ) )
+        fprintf( sr_inputLog, "wait %d %lld %lld %lld\n", sr_frameSerial - 1, fenceWait, delayWait, capWait );
+}
+
 #endif // DEDICATED

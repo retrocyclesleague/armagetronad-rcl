@@ -184,6 +184,19 @@ namespace rInputLog
     void AfterSwap();
 }
 
+// How frames are paced after the swap, for less time between reading input
+// and the picture reaching the screen. All off by default; see rGPUTimer.cpp.
+//   RCL_LOW_LATENCY 1  wait until the GPU is through with the frame just
+//                      swapped (none queued behind it); 2 with the one before
+//                      (one may be queued)
+//   RCL_FRAME_DELAY    for vsync on: this many milliseconds after the swap
+//                      before the next frame reads its input
+//   RCL_FPS_CAP        at most this many frames a second (for vsync off)
+namespace rPacing
+{
+    void AfterSwap();
+}
+
 #endif // DEDICATED
 
 #endif
