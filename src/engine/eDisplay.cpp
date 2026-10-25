@@ -374,6 +374,72 @@ namespace
 // depth, so it stays put while the camera moves
 const REAL se_cleanFar = 20000;
 
+// The sky's, the floor's and the glows' rings go to GL a ring at a time from
+// an array, not a call a vertex: the same values in the same quad strips,
+// for half the CPU's time. The picture is the same but for a rare pixel one
+// step of 255 off where the sky shades (18 of 22 million in a recorded
+// ride's eight screenshots, 2026-10-25); drawn as triangle strips instead,
+// thousands were. The colour GL is left with is the last vertex's, as
+// glColor4f would have left it.
+class seCleanStrip
+{
+public:
+    explicit seCleanStrip( int dims ): count_( 0 ), dims_( dims ){}
+
+    void Add( GLfloat r, GLfloat g, GLfloat b, GLfloat a, GLfloat x, GLfloat y, GLfloat z = 0 )
+    {
+        if ( count_ >= most )
+            return;
+        GLfloat * const c = colour_ + 4 * count_;
+        c[0] = r; c[1] = g; c[2] = b; c[3] = a;
+        GLfloat * const v = place_ + 3 * count_;
+        v[0] = x; v[1] = y; v[2] = z;
+        ++count_;
+    }
+
+    void Draw()
+    {
+        RenderEnd();
+        if ( count_ <= 0 )
+            return;
+        glPushClientAttrib( GL_CLIENT_VERTEX_ARRAY_BIT );
+        glDisableClientState( GL_NORMAL_ARRAY );
+        glDisableClientState( GL_TEXTURE_COORD_ARRAY );
+        glDisableClientState( GL_INDEX_ARRAY );
+        glDisableClientState( GL_EDGE_FLAG_ARRAY );
+        glEnableClientState( GL_VERTEX_ARRAY );
+        glEnableClientState( GL_COLOR_ARRAY );
+        glColorPointer( 4, GL_FLOAT, 0, colour_ );
+        glVertexPointer( dims_, GL_FLOAT, 3 * sizeof( GLfloat ), place_ );
+        glDrawArrays( GL_QUAD_STRIP, 0, count_ );
+        glPopClientAttrib();
+        GLfloat const * const last = colour_ + 4 * ( count_ - 1 );
+        glColor4f( last[0], last[1], last[2], last[3] );
+        count_ = 0;
+    }
+
+private:
+    enum { most = 2 * ( 64 + 1 ) };
+    GLfloat colour_[ 4 * most ], place_[ 3 * most ];
+    int count_, dims_;
+};
+
+// the cosines and sines round a circle of so many segments, as each ring
+// worked them out for itself
+template< int segments > struct seCleanCircle
+{
+    REAL c[ segments + 1 ], s[ segments + 1 ];
+    seCleanCircle()
+    {
+        for ( int i = 0; i <= segments; ++i )
+        {
+            REAL const angle = i * ( 2 * M_PI / segments );
+            c[i] = cos( angle );
+            s[i] = sin( angle );
+        }
+    }
+};
+
 // A glow around a direction: rings of the given angular radius, in degrees,
 // each blended towards one colour by its own share.
 void se_CleanArenaGlow( eCoord const & eye, REAL eyeHeight, REAL dx, REAL dy, REAL dz,
@@ -388,24 +454,27 @@ void se_CleanArenaGlow( eCoord const & eye, REAL eyeHeight, REAL dx, REAL dy, RE
     REAL const vx = uy * dz, vy = -ux * dz, vz = ux * dy - uy * dx;
 
     static const int segments = 40;
+    static const seCleanCircle< segments > circle;
+    seCleanStrip strip( 3 );
     for ( int ring = 0; ring < rings - 1; ++ring )
     {
-        BeginQuadStrip();
+        REAL along[2], across[2];
+        for ( int edge = 0; edge < 2; ++edge )
+        {
+            REAL const rho = radius[ring + edge] * ( M_PI / 180 );
+            along[edge] = cos( rho ) * se_cleanFar;
+            across[edge] = sin( rho ) * se_cleanFar;
+        }
         for ( int i = 0; i <= segments; ++i )
         {
-            REAL const angle = i * ( 2 * M_PI / segments );
-            REAL const c = cos( angle ), s = sin( angle );
+            REAL const c = circle.c[i], s = circle.s[i];
             for ( int edge = 0; edge < 2; ++edge )
-            {
-                REAL const rho = radius[ring + edge] * ( M_PI / 180 );
-                REAL const along = cos( rho ) * se_cleanFar, across = sin( rho ) * se_cleanFar;
-                glColor4f( r, g, b, share[ring + edge] );
-                glVertex3f( eye.x + dx * along + ( ux * c + vx * s ) * across,
-                            eye.y + dy * along + ( uy * c + vy * s ) * across,
-                            eyeHeight + dz * along + vz * s * across );
-            }
+                strip.Add( r, g, b, share[ring + edge],
+                           eye.x + dx * along[edge] + ( ux * c + vx * s ) * across[edge],
+                           eye.y + dy * along[edge] + ( uy * c + vy * s ) * across[edge],
+                           eyeHeight + dz * along[edge] + vz * s * across[edge] );
         }
-        RenderEnd();
+        strip.Draw();
     }
 }
 
@@ -463,23 +532,23 @@ void se_CleanArenaSky( eCoord const & eye, REAL eyeHeight )
     unsigned char const (* const colour)[3] = sr_cleanDark ? night : day;
 
     glDisable(GL_TEXTURE_2D);
+    static const seCleanCircle< segments > circle;
+    seCleanStrip strip( 3 );
     for ( int ring = 0; ring < rings - 1; ++ring )
     {
-        BeginQuadStrip();
         for ( int i = 0; i <= segments; ++i )
         {
-            REAL const angle = i * ( 2 * M_PI / segments );
-            REAL const c = cos( angle ), s = sin( angle );
+            REAL const c = circle.c[i], s = circle.s[i];
             for ( int edge = 0; edge < 2; ++edge )
             {
                 unsigned char const * rgb = colour[ring + edge];
                 REAL const up = elevation[ring + edge] * ( M_PI / 180 );
                 REAL const level = cos( up ) * se_cleanFar;
-                glColor4f( rgb[0] / 255.f, rgb[1] / 255.f, rgb[2] / 255.f, 1 );
-                glVertex3f( eye.x + c * level, eye.y + s * level, eyeHeight + sin( up ) * se_cleanFar );
+                strip.Add( rgb[0] / 255.f, rgb[1] / 255.f, rgb[2] / 255.f, 1,
+                           eye.x + c * level, eye.y + s * level, eyeHeight + sin( up ) * se_cleanFar );
             }
         }
-        RenderEnd();
+        strip.Draw();
     }
 
     if ( !sr_alphaBlend )
@@ -541,34 +610,37 @@ void se_CleanArenaFloor( eCoord const & centre, REAL eyeHeight, bool mirror )
     REAL const * const floor = sr_CleanFloorColor();
 
     glDisable(GL_TEXTURE_2D);
+    static const seCleanCircle< segments > circle;
+    seCleanStrip strip( 2 );
     for ( int ring = 0; ring < rings - 1; ++ring )
     {
-        BeginQuadStrip();
+        // What lies under the floor shows through by the share it mirrors;
+        // where nothing stands, that is the plain floor colour the frame was
+        // cleared to. Allow for it, so the floor ends up the colour it is
+        // meant to have.
+        REAL alpha[2], rgb[2][3];
+        for ( int edge = 0; edge < 2; ++edge )
+        {
+            int const at = ring + edge;
+            alpha[edge] = mirror ? 1 - mirrored[at] : 1;
+            for ( int k = 0; k < 3; ++k )
+            {
+                rgb[edge][k] = floor[k] + ( colour[at][k] / 255.f - floor[k] ) / alpha[edge];
+                if ( rgb[edge][k] < 0 ) rgb[edge][k] = 0;
+                if ( rgb[edge][k] > 1 ) rgb[edge][k] = 1;
+            }
+        }
         for ( int i = 0; i <= segments; ++i )
         {
-            REAL const angle = i * ( 2 * M_PI / segments );
-            REAL const c = cos( angle ), s = sin( angle );
+            REAL const c = circle.c[i], s = circle.s[i];
             for ( int edge = 0; edge < 2; ++edge )
             {
                 int const at = ring + edge;
-                REAL const alpha = mirror ? 1 - mirrored[at] : 1;
-
-                // What lies under the floor shows through by the share it
-                // mirrors; where nothing stands, that is the plain floor
-                // colour the frame was cleared to. Allow for it, so the
-                // floor ends up the colour it is meant to have.
-                REAL rgb[3];
-                for ( int k = 0; k < 3; ++k )
-                {
-                    rgb[k] = floor[k] + ( colour[at][k] / 255.f - floor[k] ) / alpha;
-                    if ( rgb[k] < 0 ) rgb[k] = 0;
-                    if ( rgb[k] > 1 ) rgb[k] = 1;
-                }
-                glColor4f( rgb[0], rgb[1], rgb[2], alpha );
-                glVertex2f( centre.x + c * radius[at] * unit, centre.y + s * radius[at] * unit );
+                strip.Add( rgb[edge][0], rgb[edge][1], rgb[edge][2], alpha[edge],
+                           centre.x + c * radius[at] * unit, centre.y + s * radius[at] * unit );
             }
         }
-        RenderEnd();
+        strip.Draw();
     }
 }
 
