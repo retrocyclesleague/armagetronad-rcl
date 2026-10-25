@@ -95,6 +95,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gColourStudio.h"
 #include "gCurveLab.h"
 #include "gServerHistory.h"
+#include "gPickupName.h"
 #include "nSocket.h"
 
 #ifdef KRAWALL_SERVER
@@ -4071,6 +4072,109 @@ static gRclLobbyCount sg_RclHeardLobbies( gRclPlayNowMode const & mode )
     return count;
 }
 
+// ---- pickups wherever they run ----
+// Jamie: "the thing with pickup is that it doesnt always run in the server
+// rcl says it should run in ... the fort showed as empty when in fact we are
+// playing here on desos ny". The pickups the community calls in Discord run
+// on The Grid's servers as often as on the league's lobbies, named
+// "- The Grid | discord #pickup | Fort | NY -" (gPickupName.h). The Play
+// page finds them in the list of servers the browser keeps from the master
+// servers (var/frommaster.srv, as it last listed and named them), asks them
+// who is on along with the lobbies, and a mode's card shows the busiest of
+// them while one is live. What one plays is read from the name it answers
+// with, so a server that changes mode is counted for the new one.
+
+// a server the browser's list names as a pickup, by what it is connected by
+static std::vector< gServerHistory::Target > sg_rclPickupServers;
+
+// every pickup in the browser's list, any mode
+static void sg_RclFindPickups()
+{
+    sg_rclPickupServers.clear();
+    std::ifstream in;
+    if ( !tDirectories::Var().Open( in, "frommaster.srv" ) )
+        return;
+    std::string line, connection, name;
+    unsigned int port = 0;
+    while ( std::getline( in, line ) )
+    {
+        // the file writes "ServerEnd" with a tab after it, and line ends as the system has them
+        while ( !line.empty() && ( line[ line.size() - 1 ] == '\r' || line[ line.size() - 1 ] == '\t' || line[ line.size() - 1 ] == ' ' ) )
+            line.erase( line.size() - 1 );
+        if ( line == "ServerBegin" )
+        {
+            connection.clear();
+            name.clear();
+            port = 0;
+            continue;
+        }
+        if ( line == "ServerEnd" )
+        {
+            std::string const plain( static_cast< char const * >( tColoredString::RemoveColors( tString( name.c_str() ) ) ) );
+            if ( !connection.empty() && port > 0 && port <= 65535 && gPickupName::Read( plain ).is )
+                sg_rclPickupServers.push_back( gServerHistory::Target( tString( connection.c_str() ), port ) );
+            continue;
+        }
+        std::string::size_type const tab = line.find( '\t' );
+        if ( tab == std::string::npos )
+            continue;
+        std::string const key = line.substr( 0, tab ), value = line.substr( tab + 1 );
+        if ( key == "connection" )
+            connection = value;
+        else if ( key == "port" )
+            port = static_cast< unsigned int >( atoi( value.c_str() ) );
+        else if ( key == "name" )
+            name = value;
+    }
+}
+
+// what is going on in one mode's pickups, from what they last answered
+struct gRclPickupLive
+{
+    int players;            //!< on all of them
+    tString host;           //!< the busiest, by what it is connected by
+    unsigned int port;
+    std::string label;      //!< its host as its name has it ("NY")
+    int users, maxUsers;    //!< on the busiest
+    tString name;           //!< its name, colour codes kept
+
+    gRclPickupLive(): players( 0 ), port( 0 ), users( 0 ), maxUsers( 0 ){}
+
+    //! two or more on one of them: a pickup is on
+    bool Live() const { return users >= 2; }
+};
+
+static gRclPickupLive sg_RclLivePickup( char const * mode )
+{
+    gRclPickupLive live;
+    std::vector< std::string > counted;
+    for ( size_t i = 0; i < sg_rclPickupServers.size(); ++i )
+    {
+        gServerHistory::Target const & target = sg_rclPickupServers[i];
+        gServerHistory::Heard const heard = gServerHistory::Counted( target.host, target.port );
+        if ( !heard.Fresh() || heard.live != gServerHistory::Live_Answered )
+            continue;
+        std::string const plain( static_cast< char const * >( tColoredString::RemoveColors( heard.name ) ) );
+        gPickupName::Pickup const pickup = gPickupName::Read( plain );
+        std::string const address( static_cast< char const * >( heard.address ) );
+        if ( !pickup.is || pickup.mode != mode ||
+             std::find( counted.begin(), counted.end(), address ) != counted.end() )
+            continue;
+        counted.push_back( address );
+        live.players += heard.users;
+        if ( heard.users > live.users )
+        {
+            live.host = target.host;
+            live.port = target.port;
+            live.label = pickup.host.empty() ? plain : pickup.host;
+            live.users = heard.users;
+            live.maxUsers = heard.maxUsers;
+            live.name = heard.name;
+        }
+    }
+    return live;
+}
+
 static void sg_RclMaybeAutoQueue()
 {
     if ( !sg_rclQueueOnJoin || sn_GetNetState() != nCLIENT )
@@ -4688,9 +4792,14 @@ public:
         SetStyle( uMenuStyle_RclFull );
         SetKeyHint( tString( "enter join  \xb7  arrows move  \xb7  esc back" ) );
 
-        // every region's practice servers and pickup lobbies
-        sg_RclLobbyTargets( sg_rclPractice, sizeof( sg_rclPractice ) / sizeof( sg_rclPractice[0] ), targets_ );
+        // The pickups the browser's list knows of wherever they run, then
+        // every region's pickup lobbies and practice servers. In this order:
+        // an asking that runs out of time before the end of a long list has
+        // asked the pickups first.
+        sg_RclFindPickups();
+        targets_ = sg_rclPickupServers;
         sg_RclLobbyTargets( sg_rclPickup, sizeof( sg_rclPickup ) / sizeof( sg_rclPickup[0] ), targets_ );
+        sg_RclLobbyTargets( sg_rclPractice, sizeof( sg_rclPractice ) / sizeof( sg_rclPractice[0] ), targets_ );
     }
 
     ~gRclPlayMenu()
@@ -4777,6 +4886,18 @@ public:
     virtual tString GetLabel(){ return tString( title_ ); }
     virtual bool OwnsRow(){ return true; }
 
+    // while a pickup is on, what choosing the card joins: that server, by its name
+    virtual tString Help()
+    {
+        if ( queue_ )
+        {
+            gRclPickupLive const live = sg_RclLivePickup( mode_.name );
+            if ( live.Live() )
+                return tColoredString::RemoveColors( live.name );
+        }
+        return uMenuItem::Help();
+    }
+
     virtual void Render( REAL x, REAL y, REAL alpha, bool selected )
     {
         gRclPlayMenu * const page = dynamic_cast< gRclPlayMenu * >( menu );
@@ -4787,6 +4908,22 @@ public:
         if ( alpha <= .01f )
             return;
         REAL const slide = x - uRclTheme::LabelX();
+
+        // a pickup on wherever it runs: where, and how many are on it
+        if ( queue_ )
+        {
+            gRclPickupLive const live = sg_RclLivePickup( mode_.name );
+            if ( live.Live() )
+            {
+                tString where( live.label.c_str() );
+                where << " \xb7 " << live.users;
+                if ( live.maxUsers > 0 )
+                    where << "/" << live.maxUsers;
+                sg_RclCard( left + slide, top, right + slide, bottom, tString( title_ ), where, true,
+                            tString(), selected, alpha );
+                return;
+            }
+        }
 
         gRclLobbyCount const count = sg_RclHeardLobbies( mode_ );
         tString counted;
@@ -4810,6 +4947,21 @@ public:
 
     virtual void Enter()
     {
+        // a pickup that is on: that server, to play or to watch
+        if ( queue_ )
+        {
+            gRclPickupLive const live = sg_RclLivePickup( mode_.name );
+            if ( live.Live() )
+            {
+                con << tOutput( "$rcl_play_now_connecting", live.name, live.users, live.maxUsers );
+                gServerHistory::CountLeaves();
+                gLogo::SetDisplayed( false );
+                gServerHistory::NameHint( live.host, live.port, live.name );
+                nServerInfoRedirect target( live.host, live.port );
+                ConnectToServer( &target );
+                return;
+            }
+        }
         sg_RclPlayNow( mode_, queue_ );
     }
 

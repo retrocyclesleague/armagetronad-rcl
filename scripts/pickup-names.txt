@@ -1,0 +1,54 @@
+# What gPickupName::Read must make of real server names, colour codes taken
+# out, as the master list had them on 2026-10-25 (names only; no addresses).
+# name <TAB> pickup (1/0) <TAB> mode <TAB> host; an empty mode or host is "-".
+- The Grid | discord #pickup | 2s | RCL Frankfurt -	1	2s	RCL Frankfurt
+- The Grid | discord #pickup | 2s | RCL NY -	1	2s	RCL NY
+- The Grid | discord #pickup | 4 Team Fort | NY - 	1	fort	NY
+- The Grid | discord #pickup | Fort | ATL -	1	fort	ATL
+- The Grid | discord #pickup | Fort | CaliStats -	1	fort	CaliStats
+- The Grid | discord #pickup | Fort | Chicago -	1	fort	Chicago
+- The Grid | discord #pickup | Fort | Deli's DC -	1	fort	Deli's DC
+- The Grid | discord #pickup | Fort | Deli's FR -	1	fort	Deli's FR
+- The Grid | discord #pickup | Fort | Deli's UK -	1	fort	Deli's UK
+- The Grid | discord #pickup | Fort | NY - 	1	fort	NY
+- The Grid | discord #pickup | Fort | RCL Frankfurt -	1	fort	RCL Frankfurt
+- The Grid | discord #pickup | Fort | RCL NY -	1	fort	RCL NY
+- The Grid | discord #pickup | SBT | ATL -	1	sumo	ATL
+- The Grid | discord #pickup | SBT | Deli's DC -	1	sumo	Deli's DC
+- The Grid | discord #pickup | SBT | Deli's FR -	1	sumo	Deli's FR
+- The Grid | discord #pickup | SBT | Deli's UK -	1	sumo	Deli's UK
+- The Grid | discord #pickup | SBT | RCL Frankfurt -	1	sumo	RCL Frankfurt
+- The Grid | discord #pickup | SBT | RCL NY -	1	sumo	RCL NY
+- The Grid | discord #pickup | SBT | RCL UK -	1	sumo	RCL UK
+- The Grid | discord #pickup | Sumobar | NY - 	1	sumo	NY
+- The Grid | discord #pickup | TST | ATL -	1	tst	ATL
+- The Grid | discord #pickup | TST | CaliStats - 	1	tst	CaliStats
+- The Grid | discord #pickup | TST | Chicago -	1	tst	Chicago
+- The Grid | discord #pickup | TST | Deli's DC -	1	tst	Deli's DC
+- The Grid | discord #pickup | TST | Deli's FR -	1	tst	Deli's FR
+- The Grid | discord #pickup | TST | Deli's UK -	1	tst	Deli's UK
+- The Grid | discord #pickup | TST | NY - 	1	tst	NY
+- The Grid | discord #pickup | TST | RCL Frankfurt -	1	tst	RCL Frankfurt
+- The Grid | discord #pickup | TST | RCL NY -	1	tst	RCL NY
+- The Grid | discord #pickup | WST Classic | NY - 	1	wst	NY
+- The Grid | discord #pickup | WST | NY - 	1	wst	NY
+# the MOTD's form, a host and no mode; a mode this does not know; the case of the letters
+discord #pickup | Deso's NY	1	-	Deso's NY
+- The Grid | discord #pickup | Chaos | NY -	1	-	NY
+- THE GRID | DISCORD #PICKUP | FORT | NY -	1	fort	NY
+# names that are not pickups, though they name a kind of game
+ Das Sumobar	0	-	-
+ TheJurrer's |  wst	0	-	-
+ Wild West  =AFL Fortress=	0	-	-
+*^*  Chaos Sumo  (respawns)	0	-	-
+6v6 - Skyebee's Friendly Fortress	0	-	-
+AU1 | Sumobar | Sydney	0	-	-
+Fort but it's all bots	0	-	-
+Free Fortress 1 (Delinquent's FR)	0	-	-
+Open Fortress UK beginner friendly	0	-	-
+Public TST	0	-	-
+RCL Fort | Bot Practice | Frankfurt	0	-	-
+RCL | Beginner | Sumobar | Frankfurt	0	-	-
+RCL | Fort4All - Oct 2026 | Chicago #1	0	-	-
+RCL | Maze Runner | Frankfurt	0	-	-
+RCL | Public | RCLBAR | AU	0	-	-
