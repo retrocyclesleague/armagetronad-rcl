@@ -81,6 +81,7 @@ public:
     static float            SpeedMultiplier         ()                                              ;   //!< returns the current speed multiplier
     static void             SetSpeedMultiplier      ( REAL                  mult        )           ;   //!< sets the current speed multiplier
     static float            MaximalSpeed            ()                                              ;   //!< returns the maximal speed a cycle can reach on its own
+    static float            BaseSpeed               ()                                              ;   //!< returns the speed a cycle settles at with no wall near (CYCLE_SPEED with the multiplier)
 
     // AI info
     int    	                WindingNumber           ()                                    const     ;   //!< returns the current winding number

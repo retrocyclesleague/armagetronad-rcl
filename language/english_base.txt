@@ -4438,6 +4438,19 @@ camera_spectator_follow_help   When you come in as a spectator, the free camera 
 camera_spectator_speed_help    How fast the spectator's free camera flies, in arena units a second.
 camera_spectator_mouse_help    How far the spectator's free camera turns for mouse travel, in radians a pixel.
 rcl_scoreboard_help            Shows the scores as a panel: the server and map, each team with its score, and every player with score, ping and whether they are alive. Off brings the plain text table back.
+rcl_hud_help                   1: the RCL HUD: rubber and speed as arcs round your cycle, chips for score, alive and ping, the map in a panel; /ui in chat moves and sizes its blocks. 0: the classic HUD (SHOW_* and the *_LOCX, *_LOCY and *_SIZE settings).
+rcl_hud_watched_help           RCL HUD: while you spectate (on no team), shows the rubber, speed and brakes of the cycle you watch. Never shown for another cycle while you play.
+rcl_hud_snap_help              /ui: blocks snap to a grid and to the edges of other blocks.
+rcl_hud_rubber_help            RCL HUD block, set with /ui: on|off, bike|screen, its place (bike: from the cycle; screen: l|c|r and t|m|b from that edge), its size, arc|bar, fade|team.
+rcl_hud_speed_help             RCL HUD block, set with /ui: as RCL_HUD_RUBBER.
+rcl_hud_brakes_help            RCL HUD block, set with /ui: as RCL_HUD_RUBBER.
+rcl_hud_chat_help              RCL HUD block, set with /ui: where the chat lines are (on|off, bike|screen, place, size).
+rcl_hud_score_help             RCL HUD block, set with /ui: your score and the top score.
+rcl_hud_alive_help             RCL HUD block, set with /ui: enemies and friends alive.
+rcl_hud_ping_help              RCL HUD block, set with /ui: your ping.
+rcl_hud_fastest_help           RCL HUD block, set with /ui: the round's fastest cycle (off at first).
+rcl_hud_fps_help               RCL HUD block, set with /ui: the frame rate (with SHOW_FPS), the clock (SHOW_TIME).
+rcl_hud_minimap_help           RCL HUD block, set with /ui: the map (with HUD_MAP).
 rcl_board_title_help           Scoreboard: what is played here, in the server's words, shown as the board's headline on RCL clients. Example: RCL_BOARD_TITLE Fortress
 rcl_board_info_help            Scoreboard: facts about the match, separated by commas, each shown on a plate of its own under the headline. Example: RCL_BOARD_INFO round 3 of 10, first to 100
 rcl_board_note_help            Scoreboard: one line of text shown under the list of players.

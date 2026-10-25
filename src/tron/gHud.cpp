@@ -47,6 +47,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <time.h>
 
 #include "gHud.h"
+#include "gRclHud.h"
 
 
 
@@ -643,13 +644,19 @@ static tConfItem<float> sr_hudMapSizeConf("HUD_MAP_SIZE", sr_hudMapSize);
 
 extern bool stc_forbidHudMap;
 
-static void drawMinimap()
+// the map's mode, for the RCL HUD (gRclHud.cpp), which draws the corner map itself
+int sg_HudMapMode()
+{
+    return simplemapmode;
+}
+
+static void drawMinimap( bool corner = true )
 {
     if(stc_forbidHudMap) return;
     
     sr_ResetRenderState(true);
 
-    if(simplemapmode & 1)
+    if( corner && ( simplemapmode & 1 ) )
     {
         gHudMapDrawConf c;
         
@@ -681,7 +688,21 @@ static void display_hud_subby_all()
     if ( sg_hudHeld )
         return;
 
+    // the chat block's place for the console, whichever HUD is drawn (/ui,
+    // which holds the HUD, tells it itself)
+    gRclHud::PlaceConsole();
+
     sr_ResetRenderState(true);
+
+    // RCL_HUD 1: the RCL HUD (gRclHud.cpp); the big map (HUD_MAP 2) is the classic one's
+    if ( gRclHud::Enabled() )
+    {
+        gRclHud::Draw();
+        if ( simplemapmode & 2 )
+            drawMinimap( false );
+        gRclHud::EndFrame();
+        return;
+    }
 
     // The gauges cache their text. Over the clean arena it is written in
     // ink, under a menu it is not: their lists are rDisplayListInkSensitive.
@@ -708,6 +729,7 @@ static void display_hud_subby_all()
     }
     
     drawMinimap();
+    gRclHud::EndFrame();
 }
 
 static rPerFrameTask dfps(&display_hud_subby_all);

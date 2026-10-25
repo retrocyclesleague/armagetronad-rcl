@@ -57,6 +57,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gZone.h"
 #include "gLightCycle.h"
 #include "gCycleMesh.h"
+#include "gRclHud.h"
 
 #include "gRace.h"
 #include "gGame.h"
@@ -5998,6 +5999,8 @@ void gCycle::Render(const eCamera *cam){
         glLightfv(GL_LIGHT1, GL_SPECULAR, lightb);
         glLightfv(GL_LIGHT1, GL_POSITION, lposb);
 
+        // the RCL HUD's ring goes where the cycle is drawn this frame
+        gRclHud::NoteCycle( this, cam, PredictPosition() );
 
         ModelMatrix();
         glPushMatrix();

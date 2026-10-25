@@ -790,6 +790,12 @@ float gCycleMovement::SpeedMultiplier( void )
     return sg_speedMultiplier;
 }
 
+// (RCL) for the HUD's speed gauge: read only
+float gCycleMovement::BaseSpeed( void )
+{
+    return sg_speedCycle * sg_speedMultiplier;
+}
+
 // *******************************************************************************************
 // *
 // *	SetSpeedMultiplier

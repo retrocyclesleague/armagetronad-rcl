@@ -225,6 +225,13 @@ public:
     static void SetShadow( bool shadow );
     static bool GetShadow();
 
+    //! (RCL) While set, light text written in the interface font gets a soft
+    //! dark shadow, two pixels deep, instead: text standing on the game with
+    //! nothing behind it (the RCL HUD's chat lines and numbers). Read when a
+    //! line is written out.
+    static void SetSoftShadow( bool soft );
+    static bool GetSoftShadow();
+
     //! Makes the fields created from now on use the legacy fixed-width font,
     //! for text that relies on every character being one cell wide.
     static void SetFixedWidth( bool fixedWidth );

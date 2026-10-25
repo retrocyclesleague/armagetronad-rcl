@@ -55,6 +55,10 @@ struct gHudMapDrawConf
 	struct {
 		float r, g, b, a=0;
 	} bg;
+
+	// (RCL) how the lines are drawn: colours times gain, then lifted towards
+	// white by lift; the rim's alpha; the lines' width in pixels
+	float gain = 1, lift = 0, rimAlpha = .5f, lineWidth = 1;
 };
 
 

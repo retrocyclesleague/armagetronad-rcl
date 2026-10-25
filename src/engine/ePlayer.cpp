@@ -1978,6 +1978,7 @@ void   ePlayer::DeleteConfitems()
 }
 
 eKeyboardPageFunc * se_keyboardPage = NULL;
+eKeyboardPageFunc * se_hudEditPage = NULL;
 
 uActionPlayer *ePlayer::se_instantChatAction[MAX_INSTANT_CHAT];
 
@@ -5640,6 +5641,12 @@ void ePlayerNetID::Chat(const tString &s_orig)
     {
         if ( se_keyboardPage )
             st_ToDo( se_keyboardPage );
+    }
+    // /ui: the HUD's edit mode over the game (gHudEditPage.cpp), the same way
+    else if( s_orig == "/ui" || s_orig.StartsWith("/ui ") )
+    {
+        if ( se_hudEditPage )
+            st_ToDo( se_hudEditPage );
     }
     //Not sure if this is a good short handle. Maybe something like /colors? Then introduce the basic list if no parameters are sent, but if a players name is sent give that players colors alone.
     else if( s_orig.StartsWith("/listcolors") || s_orig.StartsWith("/colors") )
