@@ -42,8 +42,17 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 extern tList<gNetPlayerWall> sg_netPlayerWallsGridded;
 extern std::deque<gZone *> sg_Zones;
 
+// (RCL) the lines' look for the map being drawn (gHudMapDrawConf)
+static float sg_mapGain = 1, sg_mapLift = 0, sg_mapRimAlpha = .5f;
+
+static void MapColor(float r, float g, float b, float a) {
+	r = r * sg_mapGain; g = g * sg_mapGain; b = b * sg_mapGain;
+	r = r > 1 ? 1 : r; g = g > 1 ? 1 : g; b = b > 1 ? 1 : b;
+	glColor4f(r + (1 - r) * sg_mapLift, g + (1 - g) * sg_mapLift, b + (1 - b) * sg_mapLift, a);
+}
+
 static void DrawRimWalls(tList<eWallRim> &list) {
-	glColor4f(1, 1, 1, .5);
+	glColor4f(1, 1, 1, sg_mapRimAlpha);
 	glBegin(GL_LINES);
 	unsigned i, len=list.Len();
 	for(i=0; i<len; i++) {
@@ -71,7 +80,7 @@ static void DrawWalls(tList<gNetPlayerWall> &list) {
 			alpha -= 2 * (currentTime - cycle->DeathTime() - wallsStayUpDelay);
 			if(!(alpha > 0)) continue;
 		}
-		glColor4f(cycle->color_.r, cycle->color_.g, cycle->color_.b, alpha);
+		MapColor(cycle->color_.r, cycle->color_.g, cycle->color_.b, alpha);
 		double cycleDist = cycle->GetDistance();
 		double minDist = limitedLength && cycleDist > wallsLength ? cycleDist - wallsLength : 0;
 		const eCoord &begPos = wall->EndPoint(0), &endPos = wall->EndPoint(1);
@@ -111,7 +120,7 @@ static void DrawCycles(tList<ePlayerNetID> &list, double xscale, double yscale) 
 				alpha -= 2 * (currentTime - cycle->DeathTime());
 				if(alpha <= 0) continue;
 			}
-			glColor4f(cycle->color_.r, cycle->color_.g, cycle->color_.b, alpha);
+			MapColor(cycle->color_.r, cycle->color_.g, cycle->color_.b, alpha);
 			eCoord pos = cycle->Position(), dir = cycle->Direction();
 			glPushMatrix();
 			GLfloat m[16] = {
@@ -179,17 +188,33 @@ void DrawMap( gHudMapDrawConf c )
 		(float)(xpos - xscale * lx), (float)(ypos - yscale * ly), 0, 1
 	};
 	glMultMatrixf(m);
+	sg_mapGain = c.gain;
+	sg_mapLift = c.lift;
+	sg_mapRimAlpha = c.rimAlpha;
+	bool const wide = c.lineWidth > 1.01f;
+	if(wide) {
+		glEnable( GL_LINE_SMOOTH );
+		glHint( GL_LINE_SMOOTH_HINT, GL_NICEST );
+		glLineWidth( c.lineWidth );
+	}
 	if(c.rimWalls)
 		DrawRimWalls(se_rimWalls);
 	if(c.cycleWalls) {
 		DrawWalls(sg_netPlayerWallsGridded);
 		DrawWalls(sg_netPlayerWalls);
 	}
+	if(wide) {
+		glDisable( GL_LINE_SMOOTH );
+		glLineWidth( 1 );
+	}
 	if(c.cycles)
 		DrawCycles(se_PlayerNetIDs, (c.cycleSize * c.w) / (c.rw * xscale), (c.cycleSize * c.h) / (c.rh * yscale));
 	if(c.zones)
 		DrawZones(sg_Zones);
-	
+	sg_mapGain = 1;
+	sg_mapLift = 0;
+	sg_mapRimAlpha = .5f;
+
 	glPopMatrix();
 #endif
 }
