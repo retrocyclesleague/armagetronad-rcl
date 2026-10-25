@@ -31,6 +31,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // what /kb typed in chat opens (gKeyboardPage.cpp sets it); never sent
 typedef void eKeyboardPageFunc();
 extern eKeyboardPageFunc * se_keyboardPage;
+// what /ui typed in chat opens: the HUD's edit mode (gHudEditPage.cpp sets it); never sent
+extern eKeyboardPageFunc * se_hudEditPage;
 
 #ifndef MAX_INSTANT_CHAT
 #define MAX_INSTANT_CHAT 25

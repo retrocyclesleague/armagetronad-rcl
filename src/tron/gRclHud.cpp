@@ -285,6 +285,13 @@ extern bool stc_forbidHudMap;
 
 int sg_HudMapMode();                // gHud.cpp: HUD_MAP
 
+// /ui (gHudEditPage.cpp): what the chat line opens
+void sg_HudEditPage();
+static struct gHudEditPageHook
+{
+    gHudEditPageHook(){ se_hudEditPage = &sg_HudEditPage; }
+} sg_hudEditPageHook;
+
 namespace
 {
 using namespace uRclTheme;
