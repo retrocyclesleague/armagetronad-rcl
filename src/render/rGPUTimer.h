@@ -117,6 +117,7 @@ namespace rCPUTimer
         Stage_State,        //!< the game's state machine (round changes)
         Stage_ToDo,         //!< jobs left for between frames (st_DoToDo)
         Stage_Clock,        //!< the game clock's sync
+        Stage_TexLoad,      //!< a texture read from its file and given to GL (at its first use)
         Stage_Count
     };
 

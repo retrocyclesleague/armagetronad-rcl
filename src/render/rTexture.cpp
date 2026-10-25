@@ -41,6 +41,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <sstream>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 // These tokens are part of GL_EXT_texture_filter_anisotropic.  Older OpenGL
 // SDK headers used by the SDL 1.2 client do not always declare them even when
@@ -58,6 +60,7 @@ static tSettingItem<float> sr_textureAnisotropyConf(
 
 #ifndef DEDICATED
 #include "rRender.h"
+#include "rGPUTimer.h"
 #include "rGL.h"
 
 // Load the right SDL_IMAGE header
@@ -740,12 +743,20 @@ rFileTexture::~rFileTexture( void )
 void rFileTexture::OnSelectCore()
 {
 #ifndef DEDICATED
-    // std::cerr << "loading texture " << fileName_ << "\n";
+    rCPUTimer::Scope stage( rCPUTimer::Stage_TexLoad );
+    long long const start = rCPUTimer::Now();
     rSurface surface( fileName_ );
     if ( surface.GetSurface() )
     {
         this->Upload( surface );
     }
+    // a logged run (RCL_FRAME_LOG) says which file was loaded, and how long it took
+    static int say = -1;
+    if ( say < 0 )
+        say = getenv( "RCL_FRAME_LOG" ) ? 1 : 0;
+    if ( say )
+        fprintf( stderr, "texload %s %.2f ms\n", static_cast< char const * >( fileName_ ),
+                 ( rCPUTimer::Now() - start ) / 1000.0 );
     else if (s_reportErrors_)
     {
         throw tGenericException( tOutput( "$texture_error_filenotfound", fileName_ ), tOutput("$texture_error_filenotfound_title") );
@@ -798,6 +809,7 @@ rSurfaceTexture::~rSurfaceTexture( void )
 void rSurfaceTexture::OnSelectCore()
 {
 #ifndef DEDICATED
+    rCPUTimer::Scope stage( rCPUTimer::Stage_TexLoad );
     // upload a copy of the surface ( it may get modified )
     if ( surface_.GetSurface() )
     {
