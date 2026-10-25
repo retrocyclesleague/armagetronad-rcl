@@ -470,6 +470,11 @@ void gSettingsPage::Build()
         rows_.push_back( Action( "camera keys", []() { su_InputConfigCamera( 0 ); } ) );
         rows_.push_back( Action( "general keys", []() { su_InputConfigGlobal(); } ) );
         rows_.push_back( Action( "instant chat", []() { sg_RclInstantChatPage(); } ) );
+#ifdef WIN32
+        // a turn taken when its key came in, or at the start of the frame (RCL_INPUT_STAMP)
+        rows_.push_back( Chips( "turn timing", "turn timing", "RCL_INPUT_STAMP",
+                                std::vector< Choice >{ Choice( "stamped" ), Choice( "frame" ) }, std::vector< double >{ 1, 0 } ) );
+#endif
         break;
     case Tab_Camera:
     {
@@ -692,6 +697,11 @@ void gSettingsPage::Build()
         fps.set = []( int i ) { sr_FPSOut = i == 1; };
         fps.column = 1;
         rows_.push_back( fps );
+        // what the game asks of the machine (RCL_PRIORITY; gPriority.h)
+        Row priority = Chips( "priority", "priority", "RCL_PRIORITY",
+                              std::vector< Choice >{ Choice( "normal" ), Choice( "above normal" ), Choice( "high" ) }, std::vector< double >{ 0, 1, 2 } );
+        priority.column = 1;
+        rows_.push_back( priority );
 
         // The new renderer takes anti-aliasing as it goes (its scene picture is
         // made again); the classic one draws into the window, whose samples

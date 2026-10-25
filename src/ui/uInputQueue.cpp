@@ -98,8 +98,9 @@ static bool input_get=false;
 // of times noted do not agree (several keys between two looks, repeats
 // that SDL drops), that frame's keys go as before. Only the time of a turn
 // changes; what the server gets is a turn with its time and place, as from
-// any client. 0 (the default) is the game as it was.
-static int su_inputStamp = 0;
+// any client. On by default (Jamie: "turn on input stamp"); 0 is the game as
+// it was ("turn timing: frame" on the settings page's controls).
+static int su_inputStamp = 1;
 static tConfItem< int > su_inputStampConf( "RCL_INPUT_STAMP", su_inputStamp );
 
 static REAL ( *su_liveTime )() = NULL;

@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rConsole.h"
 #include "gGame.h"
 #include "gLogo.h"
+#include "gPriority.h"
 #include "eSound.h"
 #include "rScreen.h"
 #include "rSysdep.h"
@@ -868,6 +869,9 @@ int main(int argc,char **argv){
                     tERR_ERROR( error );
                 }
             }
+
+            // what the game asks of the machine (RCL_PRIORITY), now its settings are read
+            sg_PriorityStart();
 
             {
                 std::ifstream t;
