@@ -34,6 +34,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 void su_FetchAndStoreSDLInput();
 
+//! RCL_INPUT_STAMP: before a frame's input is read, everything SDL has is
+//! taken and its key events stamped with when they reached the game, as far
+//! as the game looked (Windows; see uInputQueue.cpp). Does nothing when off.
+void su_StampFrameInput();
+//! where the stamps' game time comes from: the game's clock now, not the
+//! frame's (set by the game)
+void su_SetLiveGameTime( REAL ( *liveTime )() );
+//! look whether keys came in since the last look (cheap; called from all
+//! over a frame, and while it waits for the swap)
+void su_LookForKeys();
+
 bool su_StoreSDLEvent(const SDL_Event &tEvent);    //!< stores an event so it will be returned by GetSDLInput() later
 bool su_GetSDLInput(SDL_Event &tEvent,REAL &time); //!< fetches an event
 

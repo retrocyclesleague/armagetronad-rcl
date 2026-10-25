@@ -183,6 +183,8 @@ namespace rInputLog
     //! put a turn's game time on the performance counter)
     void GameTimeSynced( double gameTime );
     void TurnSent( int bytes );
+    //! what the key stamping (RCL_INPUT_STAMP) made of a frame's input
+    void Stamps( int events, int keys, int arrivals, bool used );
     //! the frame being made, counted by swaps
     int Frame();
     //! around the swap

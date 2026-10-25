@@ -114,6 +114,25 @@ typedef rCPUTimer::Scope gStage;
 
 // the network layer says when a turn leaves (nNetwork.cpp), for the input log
 extern void ( *sn_turnSentHook )( int bytes );
+
+// The game's clock now, between two frames' syncs (RCL_INPUT_STAMP): the
+// frame's game time and how much real time has gone by since it was set.
+static double sg_liveSyncReal = 0;
+static REAL sg_liveSyncGame = 0;
+static void sg_LiveClockSynced()
+{
+    sg_liveSyncReal = tRealSysTimeFloat();
+    sg_liveSyncGame = se_GameTime();
+}
+static REAL sg_LiveGameTime()
+{
+    REAL const speed = se_mainGameTimer ? se_mainGameTimer->speed : 0;
+    return sg_liveSyncGame + REAL( ( tRealSysTimeFloat() - sg_liveSyncReal ) * speed );
+}
+static struct gLiveGameTimeSet
+{
+    gLiveGameTimeSet(){ su_SetLiveGameTime( &sg_LiveGameTime ); }
+} sg_liveGameTimeSet;
 static struct gTurnSentHookSet
 {
     gTurnSentHookSet(){ if ( rInputLog::Enabled() ) sn_turnSentHook = &rInputLog::TurnSent; }
@@ -8376,6 +8395,7 @@ bool gGame::GameLoop(bool input){
     }
 #ifndef DEDICATED
     rInputLog::GameTimeSynced( se_GameTime() );
+    sg_LiveClockSynced();
 #endif
     if (state==GS_PLAY){
         if ( netstate != sn_GetNetState() )
@@ -8409,6 +8429,9 @@ bool gGame::GameLoop(bool input){
     if (input){
         gStage stage( sg_STAGE( Input ) );
         su_HandleDelayedEvents();
+        // keys stamped with when they came in (RCL_INPUT_STAMP)
+        if ( state == GS_PLAY )
+            su_StampFrameInput();
 
         SDL_Event tEvent;
 

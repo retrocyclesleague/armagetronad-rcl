@@ -776,6 +776,13 @@ void rInputLog::Turn( int dir, double gameTime )
                  sr_syncAt, sr_syncGameTime );
 }
 
+void rInputLog::Stamps( int events, int keys, int arrivals, bool used )
+{
+    if ( Enabled() )
+        fprintf( sr_inputLog, "stamps %lld %d %d %d %d %d\n", rCPUTimer::Now(), sr_frameSerial, events, keys, arrivals,
+                 used ? 1 : 0 );
+}
+
 void rInputLog::TurnSent( int bytes )
 {
     if ( Enabled() )

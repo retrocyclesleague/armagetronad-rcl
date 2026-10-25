@@ -626,6 +626,10 @@ static void sr_FrameLog( double beforeSwap )
     last = now;
 }
 
+// RCL_INPUT_STAMP: where the input queue looks for keys while the frame
+// waits for the swap (set by the input layer, uInputQueue.cpp)
+void ( *sr_lookForKeys )() = NULL;
+
 void rSysDep::SwapGL(){
     if ( s_benchmark )
     {
@@ -717,6 +721,8 @@ void rSysDep::SwapGL(){
 
     double const beforeSwap = tRealSysTimeFloat();
     rInputLog::BeforeSwap();
+    if ( sr_lookForKeys )
+        ( *sr_lookForKeys )();
 
     switch( swapMode_ )
     {
@@ -747,6 +753,8 @@ void rSysDep::SwapGL(){
     }
 #endif
 
+    if ( sr_lookForKeys )
+        ( *sr_lookForKeys )();
     rInputLog::AfterSwap();
     rPacing::AfterSwap();
     sr_FrameLog( beforeSwap );
