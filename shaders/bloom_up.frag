@@ -9,9 +9,13 @@ uniform vec4 u_bounds;      // where it may be read: lowest xy, highest zw
 
 varying vec2 v_uv;
 
+// what a level holds, kept a number and within what the chain can add up
+// (the first step lets no pixel past 64; the levels add a few of those)
 vec3 Fetch( vec2 uv )
 {
-    return texture2D( u_source, clamp( uv, u_bounds.xy, u_bounds.zw ) ).rgb;
+    vec3 c = texture2D( u_source, clamp( uv, u_bounds.xy, u_bounds.zw ) ).rgb;
+    c = mix( c, vec3( 0.0 ), vec3( notEqual( c, c ) ) );
+    return clamp( c, 0.0, 1024.0 );
 }
 
 void main()

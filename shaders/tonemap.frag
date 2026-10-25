@@ -87,6 +87,15 @@ vec3 Soft( vec3 light )
     return mix( d, eased, step( knee, d ) );
 }
 
+// Not a number to nothing, and nothing past what can still be shown (a
+// display value of 64 is light 9,400 times white, white on the screen):
+// one bad pixel stays one pixel.
+vec3 Sane( vec3 c, float most )
+{
+    c = mix( c, vec3( 0.0 ), vec3( notEqual( c, c ) ) );
+    return clamp( c, 0.0, most );
+}
+
 void main()
 {
     vec3 scene = texture2D( u_scene, v_uv ).rgb;
@@ -96,9 +105,9 @@ void main()
         return;
     }
 
-    vec3 light = pow( max( scene, vec3( 0.0 ) ), vec3( u_gamma ) );
+    vec3 light = pow( Sane( scene, 64.0 ), vec3( u_gamma ) );
     if ( u_bloomStrength > 0.0 )
-        light += texture2D( u_bloom, clamp( v_uv, u_bounds.xy, u_bounds.zw ) ).rgb * u_bloomStrength;
+        light += Sane( texture2D( u_bloom, clamp( v_uv, u_bounds.xy, u_bounds.zw ) ).rgb, 1024.0 ) * u_bloomStrength;
     light *= u_exposure;
 
     vec3 c;

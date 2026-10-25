@@ -17,12 +17,25 @@ uniform float u_gamma;
 
 varying vec2 v_uv;
 
+// The most light one pixel brings into the glow: far over anything the
+// scene's own glows give (an explosion at RCL_GLOW_EXPLOSION 64 is 64), so
+// none of them looks any different, and far under what the chain's floats
+// hold (65024 packed, 65504 half), so no pixel can overflow them and spread
+// as infinity through every level. Not a number counts as nothing.
+const float most = 64.0;
+
+vec3 Sane( vec3 c )
+{
+    c = mix( c, vec3( 0.0 ), vec3( notEqual( c, c ) ) );
+    return clamp( c, 0.0, most );
+}
+
 vec3 Fetch( vec2 uv )
 {
     vec3 c = texture2D( u_source, clamp( uv, u_bounds.xy, u_bounds.zw ) ).rgb;
     if ( u_prefilter > 0.5 )
     {
-        c = pow( max( c, vec3( 0.0 ) ), vec3( u_gamma ) );
+        c = Sane( pow( Sane( c ), vec3( u_gamma ) ) );
         float bright = max( c.r, max( c.g, c.b ) );
         float soft = clamp( bright - u_threshold + u_knee, 0.0, 2.0 * u_knee );
         soft = soft * soft / ( 4.0 * u_knee + 0.0001 );
