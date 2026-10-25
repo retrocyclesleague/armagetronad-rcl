@@ -5309,10 +5309,13 @@ void gCycleWallsDisplayListManager::RenderAll( eCamera const * camera, gCycle * 
     }
 
     // render everything you can with a display list
-    RenderAllWithDisplayList( camera, cycle );
+    {
+        rCPUTimer::Scope stage( rCPUTimer::Stage_WallsClassic );
+        RenderAllWithDisplayList( camera, cycle );
 
-    // then, render the rest
-    RenderAll( camera, cycle, wallList_ );
+        // then, render the rest
+        RenderAll( camera, cycle, wallList_ );
+    }
 
     if ( sr_cleanArena )
     {

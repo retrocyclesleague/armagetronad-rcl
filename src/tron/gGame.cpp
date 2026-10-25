@@ -8265,7 +8265,10 @@ bool gGame::GameLoop(bool input){
     // network syncing
     REAL gtime=0;
     REAL time=0;
-    se_SyncGameTimer();
+    {
+        gStage stage( sg_STAGE( Clock ) );
+        se_SyncGameTimer();
+    }
 #ifndef DEDICATED
     rInputLog::GameTimeSynced( se_GameTime() );
 #endif
@@ -8666,7 +8669,10 @@ bool GameLoop(bool input=true){
     bool goon=false;
     if(sg_currentGame){
         tControlledPTR< nNetObject > keep( sg_currentGame );
-        sg_currentGame->StateUpdate();
+        {
+            gStage stage( sg_STAGE( State ) );
+            sg_currentGame->StateUpdate();
+        }
         goon=!uMenu::quickexit && bool(sg_currentGame) && sg_currentGame->GameLoop(input);
     }
     return goon;
@@ -8743,6 +8749,7 @@ void sg_EnterGameCore( nNetState enter_state ){
 
         goon=GameLoop() && sn_GetNetState() == enter_state;
 
+        gStage stage( sg_STAGE( ToDo ) );
         st_DoToDo();
     }
 

@@ -49,6 +49,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nConfig.h"
 #include "rPost.h"
 #include "tSysTime.h"
+#include "rGPUTimer.h"
 
 #include <algorithm>
 #include <fstream>
@@ -2956,6 +2957,7 @@ void gNetPlayerWall::RoundCorners( gCycle * cycle )
     if ( lists.roundedAt_ == frame )
         return;
     lists.roundedAt_ = frame;
+    rCPUTimer::Scope stage( rCPUTimer::Stage_Corners );
 
     // the walls in the cycle's lists were drawn at one height; at another
     // (the mesh cycle read, the setting or the model changed) they are drawn anew

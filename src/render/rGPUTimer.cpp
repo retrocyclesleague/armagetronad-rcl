@@ -501,7 +501,8 @@ char const * rCPUTimer::Name( int stage )
 {
     static char const * const names[ Stage_Count ] =
     { "other", "input", "sim", "net", "floor", "rim", "walls", "sheen", "shadows", "bikes", "objects", "post", "hud",
-      "simobj", "simcam", "simplify", "laglog", "probe", "copygrid", "audiolock" };
+      "simobj", "simcam", "simplify", "laglog", "probe", "copygrid", "audiolock", "corners", "wallsclassic",
+      "state", "todo", "clock" };
     return stage >= 0 && stage < Stage_Count ? names[ stage ] : "?";
 }
 

@@ -112,6 +112,11 @@ namespace rCPUTimer
         Stage_Probe,        //!< whatever is being looked into (GL state read back)
         Stage_CopyGrid,     //!< in the time steps: walls copied into the grid
         Stage_AudioLock,    //!< in the time steps: waiting for the sound mixer's lock
+        Stage_Corners,      //!< in the walls: the round corners worked out (once a frame a cycle)
+        Stage_WallsClassic, //!< in the walls: the classic passes, kept for the lists' bookkeeping
+        Stage_State,        //!< the game's state machine (round changes)
+        Stage_ToDo,         //!< jobs left for between frames (st_DoToDo)
+        Stage_Clock,        //!< the game clock's sync
         Stage_Count
     };
 
