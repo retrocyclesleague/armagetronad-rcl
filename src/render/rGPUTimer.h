@@ -120,6 +120,7 @@ namespace rCPUTimer
         Count_Bikes = 0,    //!< mesh cycles drawn
         Count_Events,       //!< SDL events taken
         Count_Lists,        //!< display lists filled
+        Count_Culled,       //!< mesh cycles left out, outside the view
         Count_Count
     };
 

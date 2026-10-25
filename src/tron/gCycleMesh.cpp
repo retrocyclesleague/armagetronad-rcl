@@ -147,6 +147,11 @@ static tConfItem< int > sg_cycleEnvConf( "RCL_CYCLE_ENV", sg_cycleEnv );
 static int sg_cycleMaps = 1;
 static tSettingItem< int > sg_cycleMapsConf( "RCL_CYCLE_MAPS", sg_cycleMaps );
 
+// 1: a bike wholly outside the view is not drawn (it would leave no pixel;
+// the CPU's part of drawing it is saved); 0 draws every one, to compare.
+static int sg_cycleCull = 1;
+static tSettingItem< int > sg_cycleCullConf( "RCL_CYCLE_CULL", sg_cycleCull );
+
 namespace
 {
     enum { sg_objects = 3, sg_materials = 6, sg_maxLods = 4 };
@@ -1106,6 +1111,51 @@ namespace
         glActiveTexture( RGL_TEXTURE0 + unit );
         glBindTexture( target, texture );
     }
+
+    // Whether the bike lies wholly outside what is drawn: a ball round its
+    // box and its wheels, in the frame (where local puts the model), against
+    // the six planes of the projection times the modelview, as GL clips.
+    bool sg_OutsideView( GLfloat const * projection, GLfloat const * view, float const * local, float fit )
+    {
+        float centreModel[3], half = 0;
+        for ( int k = 0; k < 3; ++k )
+        {
+            centreModel[k] = .5f * ( sg_mesh.lo[k] + sg_mesh.hi[k] );
+            float const d = .5f * ( sg_mesh.hi[k] - sg_mesh.lo[k] );
+            half += d * d;
+        }
+        float centre[3];
+        Apply( local, centreModel, 1, centre );
+        float radius = std::sqrt( half ) * fit;
+        for ( int o = 1; o < sg_objects; ++o )
+        {
+            // a wheel turns about its axle, inside its own radius round it
+            float axle[3];
+            Apply( local, sg_mesh.pivot[o], 1, axle );
+            float const dx = axle[0] - centre[0], dy = axle[1] - centre[1], dz = axle[2] - centre[2];
+            float const reach = std::sqrt( dx * dx + dy * dy + dz * dz ) + sg_mesh.pivot[o][3] * fit;
+            if ( reach > radius )
+                radius = reach;
+        }
+        radius = radius * 1.1f + .05f;
+
+        float clip[16];
+        Multiply( projection, view, clip );
+        for ( int plane = 0; plane < 6; ++plane )
+        {
+            int const row = plane >> 1;
+            float const sign = ( plane & 1 ) ? -1.f : 1.f;
+            float p[4];
+            for ( int c = 0; c < 4; ++c )
+                p[c] = clip[ c * 4 + 3 ] + sign * clip[ c * 4 + row ];
+            float const length = std::sqrt( p[0] * p[0] + p[1] * p[1] + p[2] * p[2] );
+            if ( !( length > 0 ) )
+                continue;
+            if ( ( p[0] * centre[0] + p[1] * centre[1] + p[2] * centre[2] + p[3] ) / length < -radius )
+                return true;
+        }
+        return false;
+    }
 #endif // RGL_EXT_AVAILABLE
 }
 
@@ -1272,8 +1322,6 @@ bool sg_RenderCycleMesh( gCycleMeshPose const & pose, REAL r, REAL g, REAL b, bo
     if ( pose.level )
         *pose.level = level;
     gLod const & lod = sg_mesh.lods[ level ];
-    sg_CountDrawn( level, pixels );
-    rCPUTimer::Add( rCPUTimer::Count_Bikes );
 
     float place[16], size[16], to[16], local[16];
     Translation( place, sg_nose, 0, 0 );
@@ -1282,6 +1330,15 @@ bool sg_RenderCycleMesh( gCycleMeshPose const & pose, REAL r, REAL g, REAL b, bo
     Translation( to, -sg_mesh.hi[0], 0, 0 );
     Multiply( place, size, local );
     Multiply( local, to, local );
+
+    // nothing of it would be seen: done
+    if ( sg_cycleCull > 0 && sg_OutsideView( projection, view, local, fit ) )
+    {
+        rCPUTimer::Add( rCPUTimer::Count_Culled );
+        return true;
+    }
+    sg_CountDrawn( level, pixels );
+    rCPUTimer::Add( rCPUTimer::Count_Bikes );
 
     // where the eye is, in the arena: the modelview takes the frame to the
     // eye, the pose the frame to the arena (in the floor's mirror image the

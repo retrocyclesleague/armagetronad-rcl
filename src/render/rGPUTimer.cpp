@@ -597,8 +597,9 @@ void rCPUTimer::Write( FILE * log )
     fprintf( log, " cpu" );
     for ( int s = 0; s < Stage_Count; ++s )
         fprintf( log, " %s=%.3f", Name( s ), sr_cpuLastMs[s] );
-    fprintf( log, " mirror=%.3f nbikes=%d nevents=%d nlists=%d", sr_mirrorLastMs,
-             sr_countsLast[ Count_Bikes ], sr_countsLast[ Count_Events ], sr_countsLast[ Count_Lists ] );
+    fprintf( log, " mirror=%.3f nbikes=%d nevents=%d nlists=%d nculled=%d", sr_mirrorLastMs,
+             sr_countsLast[ Count_Bikes ], sr_countsLast[ Count_Events ], sr_countsLast[ Count_Lists ],
+             sr_countsLast[ Count_Culled ] );
     fprintf( log, " objmax=%.3f objmaxcycle=%d", sr_objectMaxLast, sr_objectMaxCycleLast );
 }
 
