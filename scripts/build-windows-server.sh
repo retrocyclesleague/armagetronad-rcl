@@ -31,7 +31,8 @@ fi
 mkdir -p "${BUILD}"
 # The login code is on (KRAWALL_SERVER), as servers have it; a tree configured
 # without it is configured again.
-if ! test -f "${BUILD}/Makefile" || grep -q "disable-armathentication" "${BUILD}/config.status" 2>/dev/null; then
+if ! test -f "${BUILD}/Makefile" || grep -q "disable-armathentication" "${BUILD}/config.status" 2>/dev/null ||
+    ! grep -q "enable-rclva" "${BUILD}/config.status" 2>/dev/null; then
   (
     cd "${BUILD}"
     ../configure \
@@ -46,7 +47,8 @@ if ! test -f "${BUILD}/Makefile" || grep -q "disable-armathentication" "${BUILD}
       --disable-uninstall \
       --disable-etc \
       --disable-games \
-      --disable-music
+      --disable-music \
+      --enable-rclva
   )
 fi
 

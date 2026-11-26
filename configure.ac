@@ -635,6 +635,51 @@ fi # krawall
 fi # armamain
 
 dnl *************************************************
+dnl  RCLVA (verified clients, protected datagrams):
+dnl  OpenSSL 3's libcrypto. On Windows it is linked
+dnl  statically, so no DLL is added to the package.
+dnl  It gets its own variables: the Windows server
+dnl  build gives LIBS on the make command line.
+dnl *************************************************
+
+AC_ARG_ENABLE(rclva,
+	AC_HELP_STRING([--enable-rclva],
+	[build RCLVA; needs OpenSSL 3 libcrypto (default: when it is found; yes: fail without it)]),
+	,enable_rclva=auto)
+
+have_rclva=no
+RCLVA_CFLAGS=""
+RCLVA_LIBS=""
+if test x$enable_rclva != xno; then
+  PKG_CHECK_MODULES([LIBCRYPTO], [libcrypto >= 3.0], [have_rclva=yes], [have_rclva=no])
+  if test x$have_rclva = xyes; then
+    AC_MSG_CHECKING([whether libcrypto is to be linked statically (Windows)])
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+#ifndef _WIN32
+#error not Windows
+#endif
+]], [[]])], [rclva_windows=yes], [rclva_windows=no])
+    AC_MSG_RESULT($rclva_windows)
+    RCLVA_CFLAGS="$LIBCRYPTO_CFLAGS"
+    if test x$rclva_windows = xyes; then
+      dnl libcrypto.a by name, so the DLL's import library is never taken,
+      dnl and the system libraries it needs there
+      RCLVA_LIBS="`$PKG_CONFIG --libs-only-L libcrypto` -l:libcrypto.a -lws2_32 -lgdi32 -lcrypt32 -lbcrypt -luser32 -ladvapi32"
+    else
+      RCLVA_LIBS="$LIBCRYPTO_LIBS"
+    fi
+    AC_DEFINE(HAVE_RCLVA, 1, [Define if RCLVA is built in (OpenSSL 3 libcrypto was found)])
+  elif test x$enable_rclva = xyes; then
+    AC_MSG_ERROR([--enable-rclva needs OpenSSL 3 (libcrypto >= 3.0, with its pkg-config file)])
+  else
+    AC_MSG_WARN([OpenSSL 3 (libcrypto) was not found: building without RCLVA])
+  fi
+fi
+AC_SUBST(RCLVA_CFLAGS)
+AC_SUBST(RCLVA_LIBS)
+AM_CONDITIONAL(HAVE_RCLVA, test x$have_rclva = xyes)
+
+dnl *************************************************
 dnl         math
 dnl *************************************************
 

@@ -59,6 +59,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <fstream>
 
 #include "nServerInfo.h"
+#include "nRclva.h"
 #include "nSocket.h"
 
 #ifndef DEDICATED
@@ -887,6 +888,11 @@ int main(int argc,char **argv){
                     tERR_ERROR( error );
                 }
             }
+
+            // (RCLVA) with trusted authorities set, the device key is read
+            // and the build hashed now, on a thread of their own, so a first
+            // join does not wait for them
+            nRclva::Poll();
 
             // what the game asks of the machine (RCL_PRIORITY), now its settings are read
             sg_PriorityStart();

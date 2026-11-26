@@ -49,6 +49,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rRender.h"
 #include "rSysdep.h"
 #include "nAuthentication.h"
+#include "nRclva.h"
 #include "tDirectories.h"
 #include "eVoter.h"
 #include "tReferenceHolder.h"
@@ -7046,6 +7047,27 @@ static nCallbackLoginLogout se_playerLoginLogoutCallback( se_PlayerLoginLogoutCa
 
 
 
+#ifdef KRAWALL_SERVER
+// (RCLVA) The player of a verified connection is who its certificate says:
+// authenticated as subject@authority at the level of any authenticated
+// player (USER_LEVEL and AUTHORITY_LEVEL apply as for every login), with no
+// password asked. One player an identity: a second player of the same
+// connection, or the same person on a second device, plays without it.
+static void se_RclvaAuthenticate( ePlayerNetID * player )
+{
+    tString identity;
+    if ( !player->IsHuman() || !sn_RclvaIdentityOfSlot( player->Owner(), identity ) )
+        return;
+    for ( int i = se_PlayerNetIDs.Len()-1; i >= 0; --i )
+    {
+        ePlayerNetID * const other = se_PlayerNetIDs(i);
+        if ( other != player && other->IsAuthenticated() && other->GetRawAuthenticatedName() == identity )
+            return;
+    }
+    player->Authenticate( identity, tAccessLevel_DefaultAuthenticated );
+}
+#endif
+
 void ePlayerNetID::MyInitAfterCreation()
 {
     this->CreateVoter();
@@ -8612,6 +8634,12 @@ void ePlayerNetID::ReadSync(nMessage &m)
     if ( firstSync && sn_GetNetState() == nSERVER )
     {
         UpdateName();
+
+#ifdef KRAWALL_SERVER
+        // (RCLVA) who a verified connection's player is; here, where it has
+        // a name for everyone to be told by
+        se_RclvaAuthenticate( this );
+#endif
 
 #ifndef KRAWALL_SERVER
         GetScoreFromDisconnectedCopy();

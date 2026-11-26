@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tConsole.h"
 #include "tDirectories.h"
 #include "nSocket.h"
+#include "nRclva.h"
 #include "nConfig.h"
 #include "nKrawall.h"
 #include "tSysTime.h"
@@ -3148,6 +3149,9 @@ void sn_SetNetState(nNetState x){
 
             sn_Connections[0].socket = 0;
 
+            // (RCLVA) no session outlives the network it ran on
+            nRclva::NetworkReset();
+
             // shutdown network system to get new socket
             if ( !sn_noReset )
                 sn_BasicNetworkSystem.Shutdown();
@@ -3718,6 +3722,9 @@ void sn_Receive(){
       reentry=true;
     */
 
+    // (RCLVA) what waited on another thread is taken, what timed out ends
+    nRclva::Poll();
+
     netTime=tSysTimeFloat();
     //	new_id=0;
     sn_Connections[MAXCLIENTS+1].ping.Reset();
@@ -3886,6 +3893,11 @@ void sn_DisconnectUserNoWarn(int i, const tOutput& reason, nServerInfoBase * red
         con << tOutput( "$network_killuser", i, sn_Connections[i].ping.GetPing(), peers[i].ToString(), reasonString );
     }
 
+    // (RCLVA) the last words to this peer have gone out; its session, if it
+    // had one, ends with the connection
+    if ( i <= MAXCLIENTS && sn_Connections[i].socket )
+        nRclva::SlotClosing( i, peers[i] );
+
     // clear address, socket and send queue
     sn_Connections[i].sendBuffer_.Clear();
     sn_Connections[i].socket=NULL;
@@ -3899,6 +3911,45 @@ void sn_DisconnectUserNoWarn(int i, const tOutput& reason, nServerInfoBase * red
     sn_UpdateCurrentVersion();
 }
 
+
+// (RCLVA) the network code's part: which client, if any, has this address,
+// and dropping it with a reason
+bool sn_RclvaSlotOfAddress( sockaddr const * peer, int & slot )
+{
+    if ( !peer || peer->sa_family != AF_INET || sn_GetNetState() != nSERVER )
+        return false;
+    sockaddr_in const * const wanted = reinterpret_cast< sockaddr_in const * >( peer );
+    for ( int i = 1; i <= MAXCLIENTS; ++i )
+    {
+        if ( !sn_Connections[i].socket )
+            continue;
+        sockaddr const * const have = peers[i];
+        sockaddr_in const * const in = reinterpret_cast< sockaddr_in const * >( have );
+        if ( have->sa_family == AF_INET && in->sin_addr.s_addr == wanted->sin_addr.s_addr &&
+             in->sin_port == wanted->sin_port )
+        {
+            slot = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool sn_RclvaDropAddress( sockaddr const * peer, char const * reason )
+{
+    int slot = 0;
+    if ( !sn_RclvaSlotOfAddress( peer, slot ) )
+        return false;
+    sn_DisconnectUser( slot, reason );
+    return true;
+}
+
+bool sn_RclvaIdentityOfSlot( int slot, tString & identity )
+{
+    if ( slot < 1 || slot > MAXCLIENTS || !sn_Connections[slot].socket || sn_GetNetState() != nSERVER )
+        return false;
+    return nRclva::PeerIdentity( peers[slot], identity );
+}
 
 int sn_QueueLen(int user){
     return send_queue[user].Len();

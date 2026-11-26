@@ -174,6 +174,32 @@ every bundled DLL and includes that package's installed license files under
   the [MinGW-w64 project](https://www.mingw-w64.org/) and
   [MSYS2 package repositories](https://packages.msys2.org/).
 
+## OpenSSL (libcrypto)
+
+RCLVA, the verified-client protocol (`src/network/nRclvaCore.cpp`,
+`tools/rclva/`), takes every cryptographic primitive from OpenSSL's libcrypto
+through its EVP interface: X25519, Ed25519, ChaCha20-Poly1305, SHA-256, HMAC
+and the random generator. The Windows client, the Windows dedicated server and
+`rclva-connect` link libcrypto statically (MSYS2's `mingw-w64-x86_64-openssl`,
+3.6.3 at the time of writing); no OpenSSL source is in this repository and
+none of it is modified.
+
+Copyright (c) 1998-2026 The OpenSSL Project Authors. Copyright (c) 1995-1998
+Eric A. Young, Tim J. Hudson. All rights reserved.
+
+OpenSSL 3 is distributed under the
+[Apache License 2.0](https://www.openssl.org/source/apache-license-2.0.txt).
+Windows packages that carry it include the license text under
+`ThirdPartyLicenses/MSYS2`. Source is available from the
+[OpenSSL project](https://www.openssl.org/source/) and the matching MSYS2
+source package.
+
+The Apache License 2.0 can be combined with the GNU GPL version 3 and not with
+version 2 alone. This game's own code is licensed under "version 2 of the
+License, or (at your option) any later version", so a binary that links
+OpenSSL 3 is distributed under the terms of GPL version 3 or later. A build
+configured with `--disable-rclva` links no OpenSSL.
+
 ## Space Grotesk
 
 The interface font. The client draws text from bitmap atlases in

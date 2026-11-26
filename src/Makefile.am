@@ -15,7 +15,7 @@ tUniversalVariables.h: Makefile tUniversalVariables.h.in ${top_builddir}/univers
 
 ${srcdir}/tools/tDirectories.cpp: tUniversalVariables.h
 
-EXTRA_DIST = render/rConsoleCout.cpp
+EXTRA_DIST = render/rConsoleCout.cpp network/nRclvaCore.cpp network/nRclvaCore.h network/nRclvaAgent.cpp network/nRclvaAgent.h
 
 dist-hook:
 	cp -R ${srcdir}/config_ide.h ${srcdir}/macosx ${srcdir}/win32 ${srcdir}/win32_ded $(distdir)
@@ -63,8 +63,16 @@ libtools_a_SOURCES=	${tools_extra} tools/tArray.cpp tools/tArray.h tools/tCallba
     thirdparty/binreloc/prefix.c thirdparty/binreloc/prefix.h\
 	tools/tMemManager.cpp tools/tMemManager.h
 
+# RCLVA's core needs OpenSSL 3 and is left out without it; nRclva.cpp is then stubs
+if HAVE_RCLVA
+rclva_core=network/nRclvaCore.cpp network/nRclvaCore.h network/nRclvaAgent.cpp network/nRclvaAgent.h
+else
+rclva_core=
+endif
+
 #tools/tCommandLine.cpp tools/tCommandLine.h
-libnetwork_a_SOURCES=network/md5.cpp network/md5.h network/nAuthentication.cpp\
+libnetwork_a_SOURCES=${rclva_core} network/nRclva.cpp network/nRclva.h\
+	network/md5.cpp network/md5.h network/nAuthentication.cpp\
 	network/nAuthentication.h network/nConfig.cpp network/nConfig.h\
 	network/nKrawall.cpp network/nKrawall.h network/nKrawallPrivate.cpp\
 	network/nNetObject.cpp network/nNetObject.h network/nNetwork.cpp network/nNetwork.h\
@@ -133,7 +141,7 @@ endif
 
 libtools_a_CPPFLAGS = -iquote @srcdir@/thirdparty/binreloc
 libtools_a_CXXFLAGS  =$(AM_CXXFLAGS)  -iquote @srcdir@/tools
-libnetwork_a_CXXFLAGS=$(libtools_a_CXXFLAGS)  -iquote @srcdir@/network
+libnetwork_a_CXXFLAGS=$(libtools_a_CXXFLAGS)  -iquote @srcdir@/network $(RCLVA_CFLAGS)
 librender_a_CXXFLAGS =$(libtools_a_CXXFLAGS)  -iquote @srcdir@/render
 libui_a_CXXFLAGS     =$(librender_a_CXXFLAGS) -iquote @srcdir@/ui
 libengine_a_CXXFLAGS =$(libui_a_CXXFLAGS)     -iquote @srcdir@/network -iquote @srcdir@/engine 
@@ -181,11 +189,11 @@ endif
 # project archives introduce symbols too late to extract it from libtron.a.
 armagetronad_main_SOURCES = tron/gArmagetron.cpp tron/gFloor.cpp
 armagetronad_main_CXXFLAGS =$(libtron_a_CXXFLAGS)
-armagetronad_main_LDADD=$(RCL_WINDOWS_RESOURCE) libtron.a libenginecore.a libengine.a libnetwork.a libui.a librender.a libtools.a
+armagetronad_main_LDADD=$(RCL_WINDOWS_RESOURCE) libtron.a libenginecore.a libengine.a libnetwork.a libui.a librender.a libtools.a $(RCLVA_LIBS)
 
 armagetronad_main_master_SOURCES = network/master.cpp
 armagetronad_main_master_CXXFLAGS =$(libtron_a_CXXFLAGS)
-armagetronad_main_master_LDADD=libnetwork.a libtools.a
+armagetronad_main_master_LDADD=libnetwork.a libtools.a $(RCLVA_LIBS)
 endif
 
 ## Note: tron/gFloor.cpp is not referenced from the outside, but required anyway. So it can't be put into

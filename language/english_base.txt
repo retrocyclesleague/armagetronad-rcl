@@ -4460,3 +4460,18 @@ rcl_board_clear_help           Scoreboard: forgets every player's values set wit
 detail_clean_dark_text         Dark Clean Arena:
 detail_clean_dark_help         Draws the clean arena at night: a dark slate floor under a low moon, with its shadows, and text stays light. Does nothing while the clean arena is off.
 rcl_ui_font_help               Draw text with the Space Grotesk interface font. Off falls back to the classic fixed-width font.
+
+#********************************************
+#
+# RCLVA: verified clients, protected datagrams
+#
+#********************************************
+
+rclva_authorities_help         Whom this program trusts to say which clients and servers are verified: name=<base64 key>, comma separated. Empty: RCLVA is off.
+rclva_authority_url_help       Where this client asks to be verified and renews its certificate.
+rclva_required_help            1: only verified clients may join this server. 0: anyone may; verified clients are marked as such.
+rclva_allow_groups_help        Groups a verified client needs one of to join: group or group@authority, comma separated. Empty: any verified client.
+rclva_require_build_help       1: a client's build has to be one its authority's policy lists as trusted.
+rclva_fail_closed_help         1: nobody joins while the policy has run out and no new one has come. 0: the last policy stays in use.
+rclva_timeout_help             Seconds a client has to finish the RCLVA handshake.
+rclva_verify_help              Asks the authority to verify this device, claiming the name given (your login).

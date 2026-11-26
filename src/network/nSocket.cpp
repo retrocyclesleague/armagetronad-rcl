@@ -106,6 +106,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #endif
 
 #include "nSocket.h"
+#include "nRclva.h"
 #include "tConfiguration.h"
 #include "tRecorder.h"
 
@@ -1956,6 +1957,37 @@ const nSocket * nSocket::CheckNewConnection( void ) const
 
 static char const * recordingSectionRead = "READ";
 
+// (RCLVA) how the code beneath the game protocol sends on a socket, to the
+// address of the datagram it was called for
+namespace
+{
+class nRclvaSocketWire: public nRclva::Wire
+{
+public:
+    nRclvaSocketWire( int socket, const sockaddr * addr, int addrlen )
+        : socket_( socket ), addrlen_( addrlen > static_cast< int >( sizeof( addr_ ) ) ? static_cast< int >( sizeof( addr_ ) ) : addrlen )
+    {
+        memset( &addr_, 0, sizeof( addr_ ) );
+        memcpy( &addr_, addr, addrlen_ );
+    }
+
+    virtual int Send( char const * data, int len ) const
+    {
+        return sendto( socket_, data, len, 0, &addr_.addr, addrlen_ );
+    }
+
+    virtual nRclva::Wire * Clone() const
+    {
+        return new nRclvaSocketWire( *this );
+    }
+
+private:
+    int socket_;
+    nAddressBase addr_;
+    int addrlen_;
+};
+}
+
 //! Read or write network read data
 template< class Archiver > class ReadArchiver
 {
@@ -2036,6 +2068,34 @@ int nSocket::Read( int8 * buf, int len, nAddress & addr ) const
         NET_SIZE addrlen = addr.GetAddressLength();
         ret = recvfrom (socket_, buf, len, 0, addr, &addrlen );
         tASSERT( addrlen <= static_cast< NET_SIZE >( addr.GetAddressLength() ) );
+
+        // (RCLVA) Beneath the game protocol: a protected datagram is opened
+        // here and the game datagram inside it handed on; one that is RCLVA's
+        // own business, or must be dropped, is taken out and the next one
+        // read. This is before the recorder, so a recording holds what the
+        // game saw and plays back without any of this.
+        while ( ret > 0 )
+        {
+            nRclvaSocketWire reply( socket_, addr, static_cast< int >( addrlen ) );
+            int const taken = nRclva::Inbound( addr, buf, ret, len, reply );
+            if ( taken >= 0 )
+            {
+                ret = taken;
+                break;
+            }
+            addrlen = addr.GetAddressLength();
+            ret = recvfrom (socket_, buf, len, 0, addr, &addrlen );
+        }
+
+        // (RCLVA) with nothing on the wire, a datagram of its own for the
+        // game: the refusal it makes up when a join has to end and nothing
+        // arrives to say so
+        if ( ret <= 0 )
+        {
+            int const made = nRclva::Synthetic( addr, buf, len );
+            if ( made > 0 )
+                ret = made;
+        }
     }
 
     // write recording
@@ -2116,7 +2176,13 @@ int nSocket::Write( const int8 * buf, int len, const sockaddr * addr, int addrle
         {
             // don't send if a playback is running
             if ( !tRecorder::IsPlayingBack() )
-                ret = sendto (socket_, buf, len, 0, addr, addrlen );
+            {
+                // (RCLVA) to a peer with a session the datagram goes out
+                // protected, and a join that is still being verified waits
+                nRclvaSocketWire wire( socket_, addr, addrlen );
+                if ( !nRclva::Outbound( addr, buf, len, wire, ret ) )
+                    ret = sendto (socket_, buf, len, 0, addr, addrlen );
+            }
         }
     }
 

@@ -93,7 +93,7 @@ build_zthread
 # What configure is given. Make cannot tell that these changed, so a tree
 # configured differently is cleaned and configured again.
 RCL_TITLE="Retrocycles RCL"
-BUILD_PROFILE="title=${RCL_TITLE};debug=${RCL_DEBUGLEVEL:-0};code=${RCL_CODELEVEL:-0}"
+BUILD_PROFILE="title=${RCL_TITLE};debug=${RCL_DEBUGLEVEL:-0};code=${RCL_CODELEVEL:-0};rclva=1"
 BUILD_PROFILE_STAMP="${BUILD}/.rcl-build-profile"
 
 mkdir -p "${BUILD}"
@@ -118,6 +118,7 @@ if ! test -f "${BUILD}/Makefile" ||
       --disable-games \
       --disable-armathentication \
       --disable-music \
+      --enable-rclva \
       DEBUGLEVEL="${RCL_DEBUGLEVEL:-0}" \
       CODELEVEL="${RCL_CODELEVEL:-0}"
   )
