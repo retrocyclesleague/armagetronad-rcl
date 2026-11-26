@@ -1513,6 +1513,7 @@ void uMenuItemString::Render(REAL x,REAL y,
 
 // ---- the console's text under a menu ----
 
+#ifndef DEDICATED
 bool uMenu::ConsoleSelectionEvent( SDL_Event const & event )
 {
     switch (event.type)
@@ -1562,6 +1563,7 @@ bool uMenu::ConsoleSelectionEvent( SDL_Event const & event )
         return false;
     }
 }
+#endif // !DEDICATED
 
 // ---- the context menu: a few things to do, at the pointer ----
 
@@ -1631,6 +1633,7 @@ void uContextMenu::Close()
 
 void uContextMenu::HandleEvent( SDL_Event const & event )
 {
+#ifndef DEDICATED
     switch (event.type)
     {
     case SDL_MOUSEMOTION:
@@ -1682,6 +1685,7 @@ void uContextMenu::HandleEvent( SDL_Event const & event )
     default:
         break;
     }
+#endif
 }
 
 void uContextMenu::Render()
@@ -1829,6 +1833,7 @@ static void su_WordAt( tString const & text, int at, int & from, int & to )
 
 bool uMenuItemString::MouseEvent( SDL_Event &e )
 {
+#ifndef DEDICATED
     if (!menu || !menu->RclStyle())
         return false;
     switch (e.type)
@@ -1862,6 +1867,9 @@ bool uMenuItemString::MouseEvent( SDL_Event &e )
     default:
         return false;
     }
+#else
+    return false;
+#endif
 }
 
 bool uMenuItemString::Click( REAL x )
