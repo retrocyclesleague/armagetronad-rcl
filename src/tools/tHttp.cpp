@@ -144,7 +144,29 @@ std::string st_LookupHost( std::string const & host )
 int st_PlainHttpGet( std::string host, std::string const & path, std::ostream & target, int maxlen,
                  double budget, tHttpIdle * idle )
 {
+    return st_PlainHttpRequest( "GET", host, path, std::string(), std::string(), target, maxlen,
+                                budget, idle );
+}
+
+int st_PlainHttpRequest( std::string const & method, std::string host, std::string const & path,
+                         std::string const & contentType, std::string const & requestBody,
+                         std::ostream & target, int maxlen, double budget, tHttpIdle * idle )
+{
     if ( budget <= 0 )
+        return -1;
+
+    // nothing but a plain method name, a path and a host go into the request
+    for ( std::string::size_type i = 0; i < method.size(); ++i )
+        if ( method[i] < 'A' || method[i] > 'Z' )
+            return -1;
+    if ( method.empty() || path.find_first_of( "\r\n" ) != std::string::npos ||
+         host.find_first_of( "\r\n" ) != std::string::npos ||
+         contentType.find_first_of( "\r\n" ) != std::string::npos )
+        return -1;
+    // (a GET is sent as it always was; what is new is held to more)
+    if ( method != "GET" && ( path.empty() || path[0] != '/' ||
+                              path.find( ' ' ) != std::string::npos ||
+                              host.find_first_of( " /" ) != std::string::npos ) )
         return -1;
 
     st_HttpStartup();
@@ -192,8 +214,19 @@ int st_PlainHttpGet( std::string host, std::string const & path, std::ostream & 
         return -1;
     }
 
-    std::string const request = "GET " + path + " HTTP/1.0\r\nHost: " + hostHeader +
-        "\r\nUser-Agent: armagetronad-rcl\r\nAccept: */*\r\nConnection: close\r\n\r\n";
+    std::string request = method + " " + path + " HTTP/1.0\r\nHost: " + hostHeader +
+        "\r\nUser-Agent: armagetronad-rcl\r\nAccept: */*\r\nConnection: close\r\n";
+    if ( method != "GET" )
+    {
+        char length[32];
+        snprintf( length, sizeof( length ), "%lu", static_cast< unsigned long >( requestBody.size() ) );
+        if ( !contentType.empty() )
+            request += "Content-Type: " + contentType + "\r\n";
+        request += std::string( "Content-Length: " ) + length + "\r\n";
+    }
+    request += "\r\n";
+    if ( method != "GET" )
+        request += requestBody;
     std::string::size_type sent = 0;
     while ( sent < request.size() )
     {

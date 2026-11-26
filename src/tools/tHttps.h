@@ -35,4 +35,22 @@ void st_HttpsInit();
 int st_HttpsGet( std::string const & host, std::string const & path, std::string & body,
                  int maxlen, double budget );
 
+//! The same for any method and port: "POST" sends requestBody with the given
+//! content type.
+int st_HttpsRequest( std::string const & method, std::string const & host, int port,
+                     std::string const & path, std::string const & contentType,
+                     std::string const & requestBody, std::string & body, int maxlen, double budget );
+
+//! A request to path under a base URL: "https://host[:port][/base]", or
+//! "http://..." when, and only when, the host is this machine (it resolves
+//! to 127.x.x.x): plain HTTP is for a stand-in on the same computer, never
+//! for the network. Returns the HTTP status, or -1 for no answer, a URL that
+//! is not one of those, or plain HTTP to anywhere else.
+int st_HttpRequest( std::string const & method, std::string const & url, std::string const & path,
+                    std::string const & contentType, std::string const & requestBody,
+                    std::string & body, int maxlen, double budget );
+
+//! whether st_HttpRequest would speak to this base URL at all
+bool st_HttpUrlAllowed( std::string const & url );
+
 #endif

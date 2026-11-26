@@ -23,14 +23,14 @@ WHAT="${1:-all}"
 
 mkdir -p "${OUT}"
 
-FLAGS="-std=c++11 -O2 -Wall -Wextra -I${ROOT}/src/network -I${ROOT}/src/tools"
+FLAGS="-std=c++11 -O2 -Wall -Wextra -I${HERE} -I${ROOT}/src/network -I${ROOT}/src/tools"
 case "$(uname -s)" in
   MINGW*|MSYS*)
     EXE=".exe"
     # libcrypto.a by name, so the import library of the DLL is never picked
     CRYPTO="-l:libcrypto.a -lws2_32 -lgdi32 -lcrypt32 -lbcrypt -luser32 -ladvapi32"
     NET="-lwinhttp -lws2_32 -lshell32"
-    STATIC="-static -static-libgcc -static-libstdc++"
+    STATIC="-static -static-libgcc -static-libstdc++ -s"
     HARDEN="-Wl,--dynamicbase,--nxcompat,--high-entropy-va -Wl,--no-insert-timestamp"
     ;;
   *)

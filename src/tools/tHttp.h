@@ -32,6 +32,12 @@ typedef bool tHttpIdle();
 int st_PlainHttpGet( std::string host, std::string const & path, std::ostream & target, int maxlen,
                      double budget, tHttpIdle * idle = 0 );
 
+//! The same for any method: a request with a body ("POST") sends it with the
+//! given content type. host may carry a port ("127.0.0.1:8770").
+int st_PlainHttpRequest( std::string const & method, std::string host, std::string const & path,
+                         std::string const & contentType, std::string const & requestBody,
+                         std::ostream & target, int maxlen, double budget, tHttpIdle * idle = 0 );
+
 //! The IPv4 address a host name stands for, in dots ("192.0.2.7"), or ""
 //! when it stands for none. Waits for as long as the lookup takes, so it
 //! belongs on a thread of its own; any number of threads may ask at once.
