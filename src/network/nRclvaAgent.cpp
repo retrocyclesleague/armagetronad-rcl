@@ -459,6 +459,7 @@ private:
             if ( code != work_.code )
             {
                 work_.code = code;
+                Log( "asked to be verified: the code is " + code );
                 changed_ = true;
             }
         }

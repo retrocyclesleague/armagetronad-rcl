@@ -416,7 +416,9 @@ enum Status                 //!< the result a server gives
     Status_GroupNotAllowed = 4,
     Status_BuildNotTrusted = 5,
     Status_PolicyUnavailable = 6,
-    Status_ProtocolError = 7
+    Status_ProtocolError = 7,
+    Status_ServerFull = 8
+    // a client treats any other non-zero status as a refusal and shows its reason
 };
 
 struct Result               //!< content of a result (type 4) and of a refusal (type 6)
@@ -736,6 +738,10 @@ public:
     //! answers it: message 1, then message 3. NULL when nothing is waited for.
     Bytes const * Pending() const;
 
+    //! The caller has just sent Pending() (the first time, or again). The
+    //! count of doubtful answers that are worked on starts afresh with it.
+    void Transmitted();
+
     //! A datagram from the server's address. now is unix time, for the
     //! server's certificate. For Event_Data, out is the game datagram.
     //!
@@ -744,7 +750,9 @@ public:
     //! Noise message and fails that is dropped like one whose tag fails, the
     //! handshake put back as it was (anyone who sees message 1 can make one):
     //! Event_None, and ServerFault() says what was wrong with the last one.
-    //! At most MaxSuspectOffers of them are worked on.
+    //! At most MaxSuspectOffers of them are worked on between two
+    //! transmissions of message 1 (Transmitted()), which bounds the work
+    //! without letting eight early forgeries end the attempt.
     Event Receive( const unsigned char * datagram, size_t len, int64_t now, Bytes & out );
 
     //! The caller has waited long enough for an answer (the handshake is the
@@ -764,6 +772,8 @@ public:
     Result const & GetResult() const { return result_; }
     Result const & Refusal() const { return refusal_; }
     DocResult ServerFault() const { return serverFault_; }
+    //! how many answers to message 1 were dropped for not being a verified server's, in all
+    int SuspectOffers() const { return suspectOffers_; }
     //! the server's certificate, once it verified
     Certificate const & Server() const { return server_; }
     bool ServerRequired() const { return serverRequired_; }
@@ -788,6 +798,7 @@ private:
     Result refusal_;
     DocResult serverFault_;
     int suspectOffers_;
+    int suspectSinceSent_;
     Certificate server_;
     bool serverRequired_;
     uint32_t serverPolicySeq_;

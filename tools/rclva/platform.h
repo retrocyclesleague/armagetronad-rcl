@@ -103,6 +103,9 @@ namespace plat
         Owner(): known( false ), pid( 0 ), sameUser( false ){}
     };
 
+    //! false where OwnerOfUdpPort is not written yet (then nobody could be served)
+    bool CanNameOwners();
+
     //! The process whose socket is bound to this local UDP port. Looked up in
     //! the system's own tables; anything unclear (two holders, a process that
     //! cannot be opened) comes back as not known.

@@ -2666,7 +2666,8 @@ ClientSession::Setup::Setup(): helloBytes( MinHelloDatagram )
 
 ClientSession::ClientSession( Setup const & setup )
     : setup_( setup ), handshake_( new Handshake( true, setup.key ) ), state_( State_New ),
-      serverFault_( Doc_Ok ), suspectOffers_( 0 ), serverRequired_( false ), serverPolicySeq_( 0 )
+      serverFault_( Doc_Ok ), suspectOffers_( 0 ), suspectSinceSent_( 0 ), serverRequired_( false ),
+      serverPolicySeq_( 0 )
 {
     // the handshake has its own copy of the key; this one is not needed again
     setup_.key.Clear();
@@ -2704,6 +2705,11 @@ Bytes const * ClientSession::Pending() const
     return ( state_ == State_Hello || state_ == State_Proof ) && !pending_.empty() ? &pending_ : NULL;
 }
 
+void ClientSession::Transmitted()
+{
+    suspectSinceSent_ = 0;
+}
+
 ClientSession::Event ClientSession::Receive( const unsigned char * datagram, size_t len, int64_t now,
                                              Bytes & out )
 {
@@ -2727,7 +2733,7 @@ ClientSession::Event ClientSession::Receive( const unsigned char * datagram, siz
 
     if ( type == Kind_Offer )
     {
-        if ( state_ != State_Hello || suspectOffers_ >= MaxSuspectOffers )
+        if ( state_ != State_Hello || suspectSinceSent_ >= MaxSuspectOffers )
             return Event_None;
 
         // A datagram that is not an authentic message 2 changes nothing.
@@ -2760,6 +2766,7 @@ ClientSession::Event ClientSession::Receive( const unsigned char * datagram, siz
             handshake_->Rollback();
             serverFault_ = fault;
             ++suspectOffers_;
+            ++suspectSinceSent_;
             return Event_None;
         }
 

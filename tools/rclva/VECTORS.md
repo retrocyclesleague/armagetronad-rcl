@@ -10,7 +10,7 @@ Made by `node ref/gen_vectors.mjs` (Node, OpenSSL through `node:crypto`) and che
 - Unix times, `seq`, `status`, `type` and lengths are JSON numbers (all below 2^53). **64-bit counters are decimal strings** (`"81985529216486895"`), because they do not fit a double.
 - Settings that are 0/1 in the game config are JSON numbers 0 or 1. There are no JSON booleans, floats or nulls in the file. An absent head is the empty string `""`.
 - The only JSON string escapes used are `\"` (in `name`, `note`, `line_text`) and `\r` (in the `body_lines` of the one CR LF case). One non-ASCII character (U+2014) appears raw in a few `reason` and `line_text` strings. Everything a test needs is also there as hex.
-- `name` describes a case. `rule` says where its expectation comes from: a spec section, or an entry of `SPEC_CHANGES.md` (`A1`..`A21` by the authority agent, `E2`..`E13` by the engine agent, as ruled).
+- `name` describes a case. `rule` says where its expectation comes from: a spec section, or an entry of `SPEC_CHANGES.md` (`A1`..`A23` by the authority agent, `E2`..`E13` by the engine agent, `C2` by the coordinator, as ruled).
 - `expect` for a document is `"valid"` or one of the reason strings:
 
 | reason | meaning |
@@ -131,11 +131,15 @@ Sizes: datagram 1 is `5 + 32 + payload` (at least 512, even, last two bytes `FF 
 
 - `side: "responder"` with only `datagram_1`: the server is handed `datagram_1`. It must fail with `expect` and **send nothing**; `step` says where (the datagram rules of type 1: at least 512 bytes, even, padding of zeros ending in `FF FF`; the hello; or the zero DH result when writing message 2).
 - `side: "responder"` with `datagram_3`: `datagram_1` is the good one, the server's answer must equal `datagram_2`, then reading `datagram_3` must fail.
-- `side: "initiator"`: its datagram 1 must equal `datagram_1`; then reading `datagram_2` and verifying the server certificate in it (trust list and `now` of `handshakes[0]`, no revoked serials) must fail with `expect`. For the certificate reasons the message decrypts fine and the client must stop **without sending message 3**.
+- `side: "initiator"`: its datagram 1 must equal `datagram_1`; then reading `datagram_2` and verifying the server certificate in it (trust list and `now` of `handshakes[0]`, no revoked serials) must fail with `expect`. For the certificate reasons the message decrypts fine; the client **sends no message 3** in answer to it, and `expect` is the fault it would report if the attempt timed out.
+
+In every initiator case the datagram is dropped and the handshake state is exactly what it was before it (A21, C2): the real `datagram_2` of `handshakes[0]`, given next, must still produce `datagram_3` of `handshakes[0]`. A selftest should check that too.
 
 ## `handshakes_recover`
 
-`[{name, rule, side, deliver: [hex..], expect_datagram}]` (A21). The side under test, with the keys of `handshakes[0]`, is given the datagrams of `deliver` in order. The damaged ones must be ignored without spoiling the handshake; after the last (the real one) it produces `expect_datagram`: for the initiator its datagram 3, for the responder (whose `deliver` starts with datagram 1) the result datagram.
+`[{name, rule, side, deliver: [hex..], expect_datagram}]` (A21, C2). The side under test, with the keys of `handshakes[0]`, is given the datagrams of `deliver` in order. All but the last must be ignored without spoiling the handshake; after the last (the real one) it produces `expect_datagram`: for the initiator its datagram 3, for the responder (whose `deliver` starts with datagram 1) the result datagram.
+
+Three cases: for the initiator, three well-formed message 2 from someone who is not the server (a static key of its own, with a certificate of an unknown authority, one with a forged signature, and the real server's certificate stolen), then the real one (C2); for the initiator, three damaged copies of message 2, then the real one; for the responder, three damaged copies of message 3, then the real one.
 
 ## `admission`
 
@@ -175,5 +179,6 @@ A log line is a JSON object with exactly the keys `n, time, type, kind, serial, 
 - 2: first file: `authority` line in every body, trust lists, group rules, admission, the log.
 - 3: RCLVA datagrams (section 9): `datagram_1..3` in handshakes, the header as associated data, `transport.datagrams` in place of `transport.frames`, `handshakes_recover`, log lines with `kind` and `label`.
 - 4: message 1 padding ends in `FF FF` and the datagram is even (E11); the "no certificate" form is a protocol error (E3 as ruled); close is empty (E12).
+- 4, one case added (C2): `handshakes_recover` gained its first entry, the forged-but-well-formed message 2. Nothing else in the file changed, so the layout number stays 4.
 
 Unchanged since layout 2: `keys`, `trust_lists`, the small examples, `certificates`, `policies`, `group_rules`, `replay`, and all of `admission` except that its "no certificate" case is gone.

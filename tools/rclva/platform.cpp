@@ -617,6 +617,15 @@ static bool SameUserAsThis( unsigned long pid )
 }
 #endif
 
+bool CanNameOwners()
+{
+#if defined( _WIN32 ) || defined( __linux__ )
+    return true;
+#else
+    return false;
+#endif
+}
+
 Owner OwnerOfUdpPort( uint16_t port )
 {
     Owner owner;

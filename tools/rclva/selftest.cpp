@@ -1617,26 +1617,53 @@ static void TestSessions( tJson const & v )
         CHECK( client.Receive( Ptr( d2 ), d2.size(), now, out ) == ClientSession::Event_Server );
         CHECK( client.GetState() == ClientSession::State_Proof && client.Server().kind == Cert_Server );
 
-        // past the limit nothing more is worked on, the real one included: time ends it
+        // Past the limit nothing more is worked on until message 1 has gone
+        // out again; then the count starts afresh (C2a): eight forgeries that
+        // win the race once do not end the attempt.
         ClientSession flooded( ClientSetup( h ) );
         ServerSession server2( ServerSetup( h ) );
         CHECK( flooded.Start() );
         Bytes const e1 = *flooded.Pending();
-        for ( int i = 0; i < ClientSession::MaxSuspectOffers; ++i )
+        flooded.Transmitted();
+        for ( int round = 0; round < 3; ++round )
         {
-            ServerSession::Setup forged = ServerSetup( h );
-            forged.key = Key( h["initiator"]["static_private"] );
-            forged.cert = ClientSetup( h ).cert;
-            ServerSession impostor( forged );
-            Bytes fake;
-            impostor.Receive( Ptr( e1 ), e1.size(), fake );
-            flooded.Receive( Ptr( fake ), fake.size(), now, out );
+            for ( int i = 0; i < ClientSession::MaxSuspectOffers + 2; ++i )
+            {
+                ServerSession::Setup forged = ServerSetup( h );
+                forged.key = Key( h["initiator"]["static_private"] );
+                forged.cert = ClientSetup( h ).cert;
+                ServerSession impostor( forged );
+                Bytes fake;
+                impostor.Receive( Ptr( e1 ), e1.size(), fake );
+                flooded.Receive( Ptr( fake ), fake.size(), now, out );
+            }
+            CHECK( flooded.SuspectOffers() == ( round + 1 ) * ClientSession::MaxSuspectOffers );
+            if ( round < 2 )
+                flooded.Transmitted();
         }
         CHECK( server2.Receive( Ptr( e1 ), e1.size(), out ) == ServerSession::Event_Offer );
         Bytes const e2 = out;
+        // the real answer, while the count is used up: not looked at
         CHECK( flooded.Receive( Ptr( e2 ), e2.size(), now, out ) == ClientSession::Event_None );
-        flooded.TimedOut();
-        CHECK( flooded.GetState() == ClientSession::State_Unverified );
+        CHECK( flooded.GetState() == ClientSession::State_Hello && flooded.Pending() && *flooded.Pending() == e1 );
+        // message 1 goes out again, the server answers again: now it counts
+        flooded.Transmitted();
+        CHECK( flooded.Receive( Ptr( e2 ), e2.size(), now, out ) == ClientSession::Event_Server );
+        CHECK( flooded.GetState() == ClientSession::State_Proof );
+
+        // and with nothing real ever arriving, time is what ends it
+        ClientSession lost( ClientSetup( h ) );
+        CHECK( lost.Start() );
+        Bytes const f1 = *lost.Pending();
+        ServerSession::Setup forged = ServerSetup( h );
+        forged.key = Key( h["initiator"]["static_private"] );
+        forged.cert = ClientSetup( h ).cert;
+        ServerSession impostor( forged );
+        Bytes fake;
+        impostor.Receive( Ptr( f1 ), f1.size(), fake );
+        CHECK( lost.Receive( Ptr( fake ), fake.size(), now, out ) == ClientSession::Event_None );
+        lost.TimedOut();
+        CHECK( lost.GetState() == ClientSession::State_Unverified && lost.SuspectOffers() == 1 );
     }
 
     st_case = "garbage";

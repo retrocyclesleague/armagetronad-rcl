@@ -614,6 +614,7 @@ bool Tick( Connector & connector, Tunnel & tunnel, double now )
             else if ( now - tunnel.lastSent >= 0.25 )
             {
                 tunnel.remote.Send( connector.server, &(*pending)[0], pending->size() );
+                tunnel.session->Transmitted();
                 tunnel.lastSent = now;
             }
         }
@@ -677,6 +678,12 @@ int Run( Options options )
     {
         // https, or plain http to this computer only
         plat::Line( "error      authority-url" );
+        return 2;
+    }
+    if ( !plat::CanNameOwners() )
+    {
+        // it serves only programs it can name the owner of, and here it cannot yet: said, not hidden
+        plat::Line( "error      not for this system yet" );
         return 2;
     }
     Connector connector;
