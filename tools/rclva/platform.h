@@ -93,6 +93,24 @@ namespace plat
     bool Running( Process const & process );
     void Forget( Process & process );
 
+    //! who holds a local UDP port
+    struct Owner
+    {
+        bool known;         //!< false: it could not be found out, and so counts as nobody of ours
+        unsigned long pid;
+        bool sameUser;      //!< it is a process of the user running this program
+
+        Owner(): known( false ), pid( 0 ), sameUser( false ){}
+    };
+
+    //! The process whose socket is bound to this local UDP port. Looked up in
+    //! the system's own tables; anything unclear (two holders, a process that
+    //! cannot be opened) comes back as not known.
+    Owner OwnerOfUdpPort( uint16_t port );
+
+    //! true if pid is that process, or was started by it or by one it started
+    bool IsOrDescendsFrom( unsigned long pid, Process const & ancestor );
+
     //! Ctrl-C or the window's close button was used: time to end
     bool Interrupted();
     //! prints a line of UTF-8 text and flushes

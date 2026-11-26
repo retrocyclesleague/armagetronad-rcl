@@ -872,14 +872,32 @@ static void TestHandshakesInvalid( tJson const & v )
             }
             else
             {
-                // authentic, and not a verified server: stop, and never send message 3
-                CHECK( event == ClientSession::Event_Server );
-                CHECK( client.GetState() == ClientSession::State_Unverified );
+                // It reads as a Noise message and is not a verified server's:
+                // no message 3, ever. It is dropped like a forgery (anyone who
+                // sees message 1 can make one), the fault is remembered, and
+                // the handshake waits on as it was (C2).
+                CHECK( event == ClientSession::Event_None );
+                CHECK( client.GetState() == ClientSession::State_Hello );
                 if ( !CHECK( expect == DocResultName( client.ServerFault() ) ) )
                     printf( "     expected %s, got %s\n", expect.c_str(), DocResultName( client.ServerFault() ) );
-                CHECK( client.Pending() == NULL );
+                CHECK( client.Pending() && *client.Pending() == d1 );
                 Bytes sealed;
                 CHECK( !client.Seal( Ptr( d1 ), 10, sealed ) );
+                // the real server's message 2 still completes the step
+                Bytes const real = Hex( h0["datagram_2"] );
+                CHECK( client.Receive( Ptr( real ), real.size(), now, out ) == ClientSession::Event_Server );
+                CHECK( client.GetState() == ClientSession::State_Proof );
+                CHECK( client.Pending() && HexOf( *client.Pending() ) == h0["datagram_3"].Str() );
+
+                // and with no real one, running out of time is what says "not verified"
+                ClientSession alone( ClientSetup( h0 ) );
+                alone.HandshakeForTest().SetEphemeralForTest( ce.priv );
+                CHECK( alone.Start() );
+                CHECK( alone.Receive( Ptr( d2 ), d2.size(), now, out ) == ClientSession::Event_None );
+                alone.TimedOut();
+                CHECK( alone.GetState() == ClientSession::State_Unverified && alone.Pending() == NULL );
+                CHECK( expect == DocResultName( alone.ServerFault() ) );
+                CHECK( alone.Receive( Ptr( real ), real.size(), now, out ) == ClientSession::Event_None );
             }
         }
     }
@@ -1483,9 +1501,10 @@ static void TestSessions( tJson const & v )
         Bytes const d1 = *client.Pending();
         server.Receive( Ptr( d1 ), d1.size(), out );
         Bytes const d2 = out;
-        CHECK( client.Receive( Ptr( d2 ), d2.size(), now, out ) == ClientSession::Event_Server );
-        CHECK( client.GetState() == ClientSession::State_Unverified && client.ServerFault() == Doc_Revoked );
-        CHECK( client.Pending() == NULL );
+        CHECK( client.Receive( Ptr( d2 ), d2.size(), now, out ) == ClientSession::Event_None );
+        CHECK( client.GetState() == ClientSession::State_Hello && client.ServerFault() == Doc_Revoked );
+        client.TimedOut();
+        CHECK( client.GetState() == ClientSession::State_Unverified && client.Pending() == NULL );
         // the same list, long expired, still counts for the server's certificate (4.2)
         CHECK( policy.Expired( now + 100000 ) );
         ClientSession later( setup );
@@ -1494,8 +1513,8 @@ static void TestSessions( tJson const & v )
         Bytes const e1 = *later.Pending();
         server2.Receive( Ptr( e1 ), e1.size(), out );
         Bytes const e2 = out;
-        CHECK( later.Receive( Ptr( e2 ), e2.size(), now + 1000, out ) == ClientSession::Event_Server );
-        CHECK( later.GetState() == ClientSession::State_Unverified );
+        CHECK( later.Receive( Ptr( e2 ), e2.size(), now + 1000, out ) == ClientSession::Event_None );
+        CHECK( later.ServerFault() == Doc_Revoked && later.Pending() != NULL );
     }
 
     st_case = "a plain refusal is shown, not obeyed";
@@ -1565,6 +1584,59 @@ static void TestSessions( tJson const & v )
         Bytes const e2 = out;
         CHECK( large.Receive( Ptr( e2 ), e2.size(), now, out ) == ClientSession::Event_Server );
         CHECK( large.GetState() == ClientSession::State_Proof && large.Server().subject == "big" );
+    }
+
+    st_case = "forged message 2s, then the real one";
+    {
+        // Someone who sees message 1 answers it first, with a key and a
+        // certificate of their own (here: the client's, which is a real
+        // certificate of the wrong kind for the wrong key). Each is dropped
+        // and the real server's still gets through; only so many are looked at.
+        ClientSession client( ClientSetup( h ) );
+        ServerSession server( ServerSetup( h ) );
+        Bytes out;
+        CHECK( client.Start() );
+        Bytes const d1 = *client.Pending();
+        int dropped = 0;
+        for ( int i = 0; i < ClientSession::MaxSuspectOffers - 1; ++i )
+        {
+            ServerSession::Setup forged = ServerSetup( h );
+            forged.key = Key( h["initiator"]["static_private"] );
+            forged.cert = ClientSetup( h ).cert;
+            ServerSession impostor( forged );
+            Bytes fake;
+            if ( impostor.Receive( Ptr( d1 ), d1.size(), fake ) == ServerSession::Event_Offer &&
+                 client.Receive( Ptr( fake ), fake.size(), now, out ) == ClientSession::Event_None )
+                ++dropped;
+        }
+        CHECK( dropped == ClientSession::MaxSuspectOffers - 1 );
+        CHECK( client.GetState() == ClientSession::State_Hello && client.ServerFault() == Doc_WrongKind );
+        CHECK( client.Pending() && *client.Pending() == d1 );
+        CHECK( server.Receive( Ptr( d1 ), d1.size(), out ) == ServerSession::Event_Offer );
+        Bytes const d2 = out;
+        CHECK( client.Receive( Ptr( d2 ), d2.size(), now, out ) == ClientSession::Event_Server );
+        CHECK( client.GetState() == ClientSession::State_Proof && client.Server().kind == Cert_Server );
+
+        // past the limit nothing more is worked on, the real one included: time ends it
+        ClientSession flooded( ClientSetup( h ) );
+        ServerSession server2( ServerSetup( h ) );
+        CHECK( flooded.Start() );
+        Bytes const e1 = *flooded.Pending();
+        for ( int i = 0; i < ClientSession::MaxSuspectOffers; ++i )
+        {
+            ServerSession::Setup forged = ServerSetup( h );
+            forged.key = Key( h["initiator"]["static_private"] );
+            forged.cert = ClientSetup( h ).cert;
+            ServerSession impostor( forged );
+            Bytes fake;
+            impostor.Receive( Ptr( e1 ), e1.size(), fake );
+            flooded.Receive( Ptr( fake ), fake.size(), now, out );
+        }
+        CHECK( server2.Receive( Ptr( e1 ), e1.size(), out ) == ServerSession::Event_Offer );
+        Bytes const e2 = out;
+        CHECK( flooded.Receive( Ptr( e2 ), e2.size(), now, out ) == ClientSession::Event_None );
+        flooded.TimedOut();
+        CHECK( flooded.GetState() == ClientSession::State_Unverified );
     }
 
     st_case = "garbage";

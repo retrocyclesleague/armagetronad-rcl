@@ -126,4 +126,4 @@ wget-log*
 /desktop/armagetronad.appdata.xml
 /_deps-win/
 /build-client/
-/tools/rclva/out/
+/tools/rclva/out*/

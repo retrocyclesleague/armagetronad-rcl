@@ -7,8 +7,8 @@
 // protected RCLVA tunnel; the game client itself is not changed at all. It can
 // also start the client and reports that program's SHA-256 as the build.
 //
-// Built from the engine-free core (src/network/nRclvaCore) and nothing else of
-// the game: tools/rclva/build.sh. One exe, no DLL beside it.
+// Built from the engine-free parts (src/network/nRclvaCore, nRclvaAgent) and
+// nothing else of the game: tools/rclva/build.sh. One exe, no DLL beside it.
 //
 //   rclva-connect --server <host:port> --authorities <name=key,...> --authority-url <url>
 //                 [--listen <port>] [--dir <folder>] [--name <login>]
@@ -22,24 +22,29 @@
 // the client the player starts themselves, so its SHA-256 can be reported.
 // With neither, the build reported is this program's own.
 //
+// Whom it serves: one game client at a time. With --client only the program
+// it started (and what that program starts); without, only programs of the
+// user who runs it. Anything else that sends to its port is refused, in the
+// game's own words when it tries to join, and gets no tunnel. Who holds a
+// local port is asked of the system; when that cannot be found out, the
+// sender counts as not ours.
+//
 // What it says is a few plain lines: the device's fingerprint, its state (and
 // the code while it waits to be verified), the server, the local address.
 
+#include "nRclvaAgent.h"
 #include "nRclvaCore.h"
 #include "platform.h"
 #include "tHttps.h"
-#include "tJson.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <deque>
-#include <fstream>
 #include <map>
-#include <mutex>
+#include <memory>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 using rclva::Bytes;
@@ -65,8 +70,9 @@ struct Options
     std::vector< std::string > clientArgs;
     std::string buildOf;
     double runSeconds;      // for tests: end by itself after this long; 0: never
+    bool verbose;           // also say what the agent thread logs
 
-    Options(): listen( 0 ), runSeconds( 0 ){}
+    Options(): listen( 0 ), runSeconds( 0 ), verbose( false ){}
 };
 
 bool SetOption( Options & options, std::string const & key, std::string const & value )
@@ -91,6 +97,8 @@ bool SetOption( Options & options, std::string const & key, std::string const & 
         options.buildOf = value;
     else if ( key == "run-seconds" )
         options.runSeconds = atof( value.c_str() );
+    else if ( key == "verbose" )
+        options.verbose = value != "0";
     else
         return false;
     return true;
@@ -127,6 +135,13 @@ void ReadConfig( std::string const & path, Options & options )
     }
 }
 
+void Usage()
+{
+    plat::Line( "usage: rclva-connect --server <host:port> --authorities <name=key,...> --authority-url <url>" );
+    plat::Line( "       [--listen <port>] [--dir <folder>] [--name <login>]" );
+    plat::Line( "       [--client <program> [--client-arg <argument>]...] [--build-of <program>]" );
+}
+
 bool ReadArguments( std::vector< std::string > const & arguments, Options & options )
 {
     for ( size_t i = 0; i < arguments.size(); ++i )
@@ -135,9 +150,7 @@ bool ReadArguments( std::vector< std::string > const & arguments, Options & opti
         if ( arg.compare( 0, 2, "--" ) != 0 || i + 1 >= arguments.size() ||
              !SetOption( options, arg.substr( 2 ), arguments[i + 1] ) )
         {
-            plat::Line( "usage: rclva-connect --server <host:port> --authorities <name=key,...> --authority-url <url>" );
-            plat::Line( "       [--listen <port>] [--dir <folder>] [--name <login>]" );
-            plat::Line( "       [--client <program> [--client-arg <argument>]...] [--build-of <program>]" );
+            Usage();
             return false;
         }
         ++i;
@@ -156,18 +169,11 @@ std::string Replaced( std::string text, std::string const & what, std::string co
     return text;
 }
 
-std::string Join( std::string const & folder, std::string const & file )
-{
-    if ( folder.empty() )
-        return file;
-    char const last = folder[ folder.size() - 1 ];
-    return ( last == '/' || last == '\\' ) ? folder + file : folder + "/" + file;
-}
-
 // ---------------------------------------------------------------------------
 // the game's own datagrams, as far as they have to be known here
 // (STOCK_PROTOCOL_NOTES.md): big-endian 16-bit words; a datagram is messages
-// (id, message number, length, data) and then the sender's slot.
+// (number of the message kind, message number, length, data) and then the
+// sender's slot.
 // ---------------------------------------------------------------------------
 
 enum
@@ -223,267 +229,33 @@ Bytes StockDeny( std::string const & reason )
 }
 
 // ---------------------------------------------------------------------------
-// what the authority thread and the main loop share
-// ---------------------------------------------------------------------------
-
-enum Stage
-{
-    Stage_Asking,       // nothing known yet
-    Stage_NotVerified,  // the authority does not know this device, or cannot be reached
-    Stage_Pending,      // asked; an admin has to approve the code
-    Stage_Verified,     // holds a certificate
-    Stage_Revoked
-};
-
-struct Shared
-{
-    std::mutex mutex;
-    bool quit;
-    bool askNow;
-
-    Stage stage;
-    std::string code;
-    rclva::SignedDoc cert;
-    rclva::Certificate certInfo;
-    rclva::TrustState trust;        // the trust list, and the policies read so far
-    bool reachable;
-    int generation;                 // goes up whenever any of the above changes
-
-    Shared(): quit( false ), askNow( false ), stage( Stage_Asking ), reachable( false ), generation( 0 ){}
-};
-
-struct Device
-{
-    Options options;
-    rclva::KeyPair key;
-    std::string fingerprint;
-    unsigned char build[rclva::HashLen];
-    std::string version;
-    std::string certPath;
-    Shared shared;
-};
-
-std::string PolicyPath( Device const & device, std::string const & authority )
-{
-    return Join( device.options.dir, "rclva-policy." + authority + ".txt" );
-}
-
-std::string JsonText( std::string const & text )
-{
-    std::string out = "\"";
-    for ( size_t i = 0; i < text.size(); ++i )
-    {
-        char const c = text[i];
-        if ( c == '"' || c == '\\' )
-            out += '\\';
-        out += c;
-    }
-    return out + "\"";
-}
-
-// A certificate as text: is it this device's, from someone trusted, and in its time?
-bool TakeCertificate( Device & device, std::string const & text, bool save )
-{
-    rclva::SignedDoc doc;
-    rclva::Certificate cert;
-    rclva::TrustList trust;
-    {
-        std::lock_guard< std::mutex > lock( device.shared.mutex );
-        trust = device.shared.trust.trust;
-    }
-    if ( !rclva::SignedDocFromText( text, doc, rclva::MaxDocBody ) ||
-         rclva::ReadCertificate( doc, trust, cert ) != rclva::Doc_Ok ||
-         rclva::CheckCertificate( cert, rclva::Cert_Client, plat::UnixTime(), NULL, device.key.pub ) != rclva::Doc_Ok )
-        return false;
-
-    std::lock_guard< std::mutex > lock( device.shared.mutex );
-    bool const changed = device.shared.stage != Stage_Verified || device.shared.cert.body != doc.body;
-    if ( changed )
-    {
-        device.shared.cert = doc;
-        device.shared.certInfo = cert;
-        device.shared.stage = Stage_Verified;
-        device.shared.code.clear();
-        ++device.shared.generation;
-        if ( save )
-            rclva::WriteTextFile( device.certPath, rclva::SignedDocToText( doc ) + "\n" );
-    }
-    return true;
-}
-
-// A policy as text: kept if it is a trusted authority's and not older than the one held.
-bool TakePolicy( Device & device, std::string const & text, bool save )
-{
-    rclva::SignedDoc doc;
-    rclva::Policy policy;
-    std::lock_guard< std::mutex > lock( device.shared.mutex );
-    if ( !rclva::SignedDocFromText( text, doc, rclva::MaxPolicyBody ) ||
-         rclva::ReadPolicy( doc, device.shared.trust.trust, policy ) != rclva::Doc_Ok )
-        return false;
-    rclva::Policy const * const held = device.shared.trust.PolicyOf( policy.authority );
-    bool const newer = !held || policy.seq > held->seq;
-    // not from the future; one that has run out is still kept for its revoked list
-    if ( rclva::CheckPolicy( policy, plat::UnixTime(), 0 ) == rclva::Doc_NotYetValid ||
-         device.shared.trust.Keep( policy ) != rclva::Doc_Ok )
-        return false;
-    if ( newer )
-    {
-        ++device.shared.generation;
-        if ( save )
-            rclva::WriteTextFile( PolicyPath( device, policy.authority ), rclva::SignedDocToText( doc ) + "\n" );
-    }
-    return true;
-}
-
-void SetStage( Device & device, Stage stage, std::string const & code )
-{
-    std::lock_guard< std::mutex > lock( device.shared.mutex );
-    if ( device.shared.stage == stage && device.shared.code == code )
-        return;
-    device.shared.stage = stage;
-    device.shared.code = code;
-    if ( stage != Stage_Verified )
-    {
-        device.shared.cert = rclva::SignedDoc();
-        device.shared.certInfo = rclva::Certificate();
-    }
-    ++device.shared.generation;
-}
-
-void SetReachable( Device & device, bool reachable )
-{
-    std::lock_guard< std::mutex > lock( device.shared.mutex );
-    if ( device.shared.reachable != reachable )
-    {
-        device.shared.reachable = reachable;
-        ++device.shared.generation;
-    }
-}
-
-// one answer of the authority about this device; false when there was none
-bool HandleAnswer( Device & device, int status, std::string const & body, bool & unknown )
-{
-    unknown = false;
-    tJson answer;
-    if ( status != 200 || !tJson::Parse( body, answer ) )
-        return false;
-    std::string const state = answer["status"].Str();
-    if ( state == "active" || state == "pending" || state == "revoked" || state == "unknown" )
-        SetReachable( device, true );
-    if ( state == "active" )
-    {
-        // a certificate that does not hold is as good as none: say nothing new
-        if ( !answer["cert"].IsNull() )
-            TakeCertificate( device, answer["cert"].Str(), true );
-    }
-    else if ( state == "pending" )
-        SetStage( device, Stage_Pending, rclva::Printable( answer["code"].Str(), 16 ) );
-    else if ( state == "revoked" )
-    {
-        SetStage( device, Stage_Revoked, std::string() );
-        plat::RemoveFile( device.certPath );
-    }
-    else if ( state == "unknown" )
-    {
-        unknown = true;
-        SetStage( device, Stage_NotVerified, std::string() );
-    }
-    else
-        return false;
-    return true;
-}
-
-// The thread that talks to the authority: asks for this device's certificate,
-// enrols when the authority does not know it, fetches the policy. HTTP waits
-// here and nowhere else.
-void AuthorityThread( Device * device )
-{
-    std::string const & url = device->options.authorityUrl;
-    std::string const keyQuery = rclva::Base64UrlEncode( device->key.pub, rclva::KeyLen );
-    double next = 0;
-    for ( ;; )
-    {
-        {
-            std::lock_guard< std::mutex > lock( device->shared.mutex );
-            if ( device->shared.quit )
-                return;
-            if ( device->shared.askNow )
-            {
-                device->shared.askNow = false;
-                next = 0;
-            }
-        }
-        if ( plat::Now() < next || url.empty() )
-        {
-            std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
-            continue;
-        }
-
-        std::string body;
-        bool unknown = false;
-        int status = st_HttpRequest( "GET", url, "/rclva/v1/cert?key=" + keyQuery, std::string(), std::string(),
-                                     body, 16384, 6 );
-        bool answered = HandleAnswer( *device, status, body, unknown );
-        if ( answered && unknown )
-        {
-            // not known there: ask to be verified. Only public things are sent.
-            std::string const request =
-                std::string( "{\"kind\":\"client\",\"key\":" ) + JsonText( rclva::Base64Encode( device->key.pub, rclva::KeyLen ) ) +
-                ",\"build\":" + JsonText( rclva::HexEncode( device->build, rclva::HashLen ) ) +
-                ",\"version\":" + JsonText( device->version ) +
-                ",\"platform\":" + JsonText( rclva::PlatformString() ) +
-                ",\"name\":" + JsonText( device->options.name ) + "}";
-            status = st_HttpRequest( "POST", url, "/rclva/v1/enrol", "application/json", request, body, 16384, 6 );
-            answered = HandleAnswer( *device, status, body, unknown );
-        }
-        SetReachable( *device, answered );
-
-        if ( answered )
-        {
-            status = st_HttpRequest( "GET", url, "/rclva/v1/policy", std::string(), std::string(), body,
-                                     rclva::MaxPolicyBody * 2, 6 );
-            if ( status == 200 )
-                TakePolicy( *device, body, true );
-        }
-
-        Stage stage;
-        int64_t left = 0;
-        {
-            std::lock_guard< std::mutex > lock( device->shared.mutex );
-            stage = device->shared.stage;
-            left = device->shared.certInfo.notAfter - plat::UnixTime();
-        }
-        // While waiting for the admin ask often; with a certificate now and
-        // then (it is renewed there), and often again when it is about to run out.
-        double wait = 20;
-        if ( !answered )
-            wait = 15;
-        else if ( stage == Stage_Pending )
-            wait = 4;
-        else if ( stage == Stage_Verified )
-            wait = left < 3600 ? 30 : 300;
-        next = plat::Now() + wait;
-    }
-}
-
-// ---------------------------------------------------------------------------
 // tunnels: one per local game client (its address and port)
 // ---------------------------------------------------------------------------
+
+typedef std::shared_ptr< const rclva::Agent::State > StatePtr;
+
+// what of the device's standing a tunnel was made with: when it differs, a
+// tunnel that is down is worth trying again at once
+std::string Standing( rclva::Agent::State const & state )
+{
+    return std::string( 1, static_cast< char >( '0' + state.stage ) ) + state.cert.serial + state.code;
+}
 
 struct Tunnel
 {
     plat::Address local;
+    unsigned long owner;        // the process that holds the local socket
     plat::Udp remote;
     rclva::ClientSession * session;
     bool up;
     bool down;
     std::string why;            // what to tell the game client while down
     double started, lastSent, lastLocal, lastRemote, downSince, lastDeny;
-    int generation;             // of the device's state it was made with
+    std::string standing;       // the device's, when the tunnel was begun
     std::deque< Bytes > waiting;
 
-    Tunnel(): session( NULL ), up( false ), down( false ), started( 0 ), lastSent( 0 ), lastLocal( 0 ),
-              lastRemote( 0 ), downSince( 0 ), lastDeny( 0 ), generation( -1 ){}
+    Tunnel(): owner( 0 ), session( NULL ), up( false ), down( false ), started( 0 ), lastSent( 0 ), lastLocal( 0 ),
+              lastRemote( 0 ), downSince( 0 ), lastDeny( 0 ){}
     ~Tunnel(){ delete session; }
 
 private:
@@ -493,7 +265,8 @@ private:
 
 struct Connector
 {
-    Device * device;
+    rclva::Agent agent;
+    std::string version;
     plat::Address server;
     plat::Udp listener;
     plat::Udp info;                 // plain server-info questions go out here
@@ -503,22 +276,61 @@ struct Connector
     double probeAgain;
     std::string serverLine;
     int listenPort;
+
+    // whom it serves
+    plat::Process child;            // the game client it started, if it did
+    bool onlyChild;
+    struct Seen
+    {
+        bool ours;
+        unsigned long pid;
+        double checked;
+    };
+    std::map< uint16_t, Seen > seen;    // local source ports, and who holds them
+    double lastForeignDeny;
+
+    Connector(): probe( NULL ), probeAgain( 0 ), listenPort( 0 ), onlyChild( false ), lastForeignDeny( 0 ){}
 };
 
-rclva::ClientSession * NewSession( Device & device, bool withCertificate, int & generation )
+// Is the sender of a local datagram the game client this connector serves?
+// The system is asked who holds the source port, once for a new port and
+// again every few seconds (a port can pass to another program).
+bool Ours( Connector & connector, plat::Address const & from, double now, unsigned long & pid )
 {
-    rclva::ClientSession::Setup setup;
-    setup.key = device.key;
-    memcpy( setup.build, device.build, rclva::HashLen );
-    setup.version = device.version;
-    setup.platform = rclva::PlatformString();
+    std::map< uint16_t, Connector::Seen >::iterator found = connector.seen.find( from.port );
+    if ( found == connector.seen.end() || now - found->second.checked > 5 )
     {
-        std::lock_guard< std::mutex > lock( device.shared.mutex );
-        setup.trust = device.shared.trust;
-        if ( withCertificate && device.shared.stage == Stage_Verified )
-            setup.cert = device.shared.cert;
-        generation = device.shared.generation;
+        plat::Owner const owner = plat::OwnerOfUdpPort( from.port );
+        Connector::Seen seen;
+        seen.pid = owner.pid;
+        seen.checked = now;
+        seen.ours = owner.known && ( connector.onlyChild ? plat::IsOrDescendsFrom( owner.pid, connector.child )
+                                                         : owner.sameUser );
+        if ( connector.seen.size() > 512 )
+            connector.seen.clear();
+        connector.seen[from.port] = seen;
+        found = connector.seen.find( from.port );
     }
+    pid = found->second.pid;
+    return found->second.ours;
+}
+
+void Refuse( Connector & connector, plat::Address const & to, int descriptor, std::string const & why, double now );
+
+rclva::ClientSession * NewSession( Connector & connector, bool withCertificate, std::string & standing )
+{
+    StatePtr const state = connector.agent.Get();
+    standing = Standing( *state );
+    if ( !state->key )
+        return NULL;
+    rclva::ClientSession::Setup setup;
+    setup.key = *state->key;
+    memcpy( setup.build, state->build, rclva::HashLen );
+    setup.version = connector.version;
+    setup.platform = rclva::PlatformString();
+    setup.trust = state->trust;
+    if ( withCertificate && state->stage == rclva::Agent::Stage_Verified )
+        setup.cert = state->certDoc;
     rclva::ClientSession * const session = new rclva::ClientSession( setup );
     if ( !session->Start() )
     {
@@ -528,14 +340,14 @@ rclva::ClientSession * NewSession( Device & device, bool withCertificate, int & 
     return session;
 }
 
-std::string NotVerifiedText( Device & device )
+std::string NotVerifiedText( Connector & connector )
 {
-    std::lock_guard< std::mutex > lock( device.shared.mutex );
-    switch ( device.shared.stage )
+    StatePtr const state = connector.agent.Get();
+    switch ( state->stage )
     {
-    case Stage_Pending:
-        return "not verified - code " + device.shared.code;
-    case Stage_Revoked:
+    case rclva::Agent::Stage_Pending:
+        return "not verified - code " + state->code;
+    case rclva::Agent::Stage_Revoked:
         return "verification withdrawn";
     default:
         return "not verified";
@@ -570,7 +382,7 @@ void BringDown( Tunnel & tunnel, std::string const & why, double now )
 bool Begin( Connector & connector, Tunnel & tunnel, bool withCertificate, double now )
 {
     delete tunnel.session;
-    tunnel.session = NewSession( *connector.device, withCertificate, tunnel.generation );
+    tunnel.session = NewSession( connector, withCertificate, tunnel.standing );
     tunnel.up = tunnel.down = false;
     tunnel.started = now;
     tunnel.lastSent = 0;
@@ -590,6 +402,12 @@ void SendClose( Tunnel & tunnel, plat::Address const & server )
     if ( tunnel.session && tunnel.session->SealClose( close ) )
         for ( int i = 0; i < 3; ++i )
             tunnel.remote.Send( server, &close[0], close.size() );
+}
+
+void SayServer( Connector & connector, std::string const & line )
+{
+    if ( line != connector.serverLine )
+        plat::Line( connector.serverLine = line );
 }
 
 // what came in from the server on a tunnel's socket
@@ -635,8 +453,7 @@ void FromServer( Connector & connector, Tunnel & tunnel, const unsigned char * d
             plat::Line( "refused    " + why );
             BringDown( tunnel, why.empty() ? std::string( "refused" ) : why, now );
             // the authority may know more by now (a renewed certificate, or that it was withdrawn)
-            std::lock_guard< std::mutex > lock( connector.device->shared.mutex );
-            connector.device->shared.askNow = true;
+            connector.agent.Ask( false );
         }
         break;
 
@@ -648,25 +465,12 @@ void FromServer( Connector & connector, Tunnel & tunnel, const unsigned char * d
         case rclva::ClientSession::State_NoCertificate:
             if ( &tunnel == connector.probe )
             {
-                std::string const line = "server     " + tunnel.session->Server().Identity() +
-                                         ( tunnel.session->ServerRequired() ? " verified, required" : " verified" );
-                if ( line != connector.serverLine )
-                    plat::Line( connector.serverLine = line );
+                SayServer( connector, "server     " + tunnel.session->Server().Identity() +
+                                      ( tunnel.session->ServerRequired() ? " verified, required" : " verified" ) );
                 connector.probeAgain = now + 120;
             }
-            BringDown( tunnel, NotVerifiedText( *connector.device ), now );
+            BringDown( tunnel, NotVerifiedText( connector ), now );
             break;
-        case rclva::ClientSession::State_Unverified:
-        {
-            std::string const why = FaultText( tunnel.session->ServerFault() );
-            std::string const line = "server     " + why.substr( 7 );
-            if ( line != connector.serverLine )
-                plat::Line( connector.serverLine = line );
-            if ( &tunnel == connector.probe )
-                connector.probeAgain = now + 30;
-            BringDown( tunnel, why, now );
-            break;
-        }
         default:
             BringDown( tunnel, "could not start", now );
             break;
@@ -688,10 +492,29 @@ void FromServer( Connector & connector, Tunnel & tunnel, const unsigned char * d
     }
 }
 
+// A sender that is not served is told so when it asks to join, in the game's
+// own words, and not too often; nothing else is said to it.
+void Refuse( Connector & connector, plat::Address const & to, int descriptor, std::string const & why, double now )
+{
+    if ( ( descriptor != Stock_Login && descriptor != Stock_LoginOld ) || now - connector.lastForeignDeny < 0.2 )
+        return;
+    connector.lastForeignDeny = now;
+    Bytes const deny = StockDeny( why );
+    connector.listener.Send( to, &deny[0], deny.size() );
+}
+
 // what the local game client sent
 void FromClient( Connector & connector, plat::Address const & from, const unsigned char * data, size_t len, double now )
 {
     int const descriptor = StockDescriptor( data, len );
+
+    // only the game client this connector serves
+    unsigned long pid = 0;
+    if ( !Ours( connector, from, now, pid ) )
+    {
+        Refuse( connector, from, descriptor, "this connector serves another program", now );
+        return;
+    }
 
     // Questions about the server go to it as they are and need no session: a
     // gate answers them for anyone, so the server shows in the client's list.
@@ -704,19 +527,30 @@ void FromClient( Connector & connector, plat::Address const & from, const unsign
         return;
     }
 
-    Tunnel * & slot = connector.tunnels[from];
-    if ( !slot )
+    if ( connector.tunnels.find( from ) == connector.tunnels.end() )
     {
-        if ( connector.tunnels.size() > 16 )
+        // One game client at a time. A new socket of the same program takes
+        // the place of its old one (the game opens a new socket for every
+        // join); another program waits until this one has gone.
+        for ( std::map< plat::Address, Tunnel * >::iterator i = connector.tunnels.begin(); i != connector.tunnels.end(); )
         {
-            connector.tunnels.erase( from );
-            return;
+            if ( i->second->owner != pid )
+            {
+                Refuse( connector, from, descriptor, "this connector is in use", now );
+                return;
+            }
+            if ( i->second->up )
+                SendClose( *i->second, connector.server );
+            delete i->second;
+            connector.tunnels.erase( i++ );
         }
-        slot = new Tunnel;
-        slot->local = from;
-        Begin( connector, *slot, true, now );
+        Tunnel * const fresh = new Tunnel;
+        fresh->local = from;
+        fresh->owner = pid;
+        connector.tunnels[from] = fresh;
+        Begin( connector, *fresh, true, now );
     }
-    Tunnel & tunnel = *slot;
+    Tunnel & tunnel = *connector.tunnels[from];
     tunnel.lastLocal = now;
 
     if ( tunnel.up && tunnel.session )
@@ -737,12 +571,7 @@ void FromClient( Connector & connector, plat::Address const & from, const unsign
             tunnel.lastDeny = now;
         }
         // and try again: at once when something about this device has changed, else after a while
-        int generation;
-        {
-            std::lock_guard< std::mutex > lock( connector.device->shared.mutex );
-            generation = connector.device->shared.generation;
-        }
-        if ( generation != tunnel.generation || now - tunnel.downSince > 3 )
+        if ( Standing( *connector.agent.Get() ) != tunnel.standing || now - tunnel.downSince > 3 )
             Begin( connector, tunnel, true, now );
         return;
     }
@@ -764,14 +593,23 @@ bool Tick( Connector & connector, Tunnel & tunnel, double now )
         {
             if ( now - tunnel.started > 8 )
             {
+                // Time is up. Something that answered and was not a verified
+                // server is only now called that: until here the real server
+                // could still have answered (a forged answer costs an
+                // attacker nothing, and must not be able to stop a join).
+                rclva::DocResult const fault = tunnel.session->ServerFault();
+                tunnel.session->TimedOut();
+                bool const unverified = tunnel.session->GetState() == rclva::ClientSession::State_Unverified;
+                std::string why = unverified ? FaultText( fault ) : std::string( "no answer from the server" );
+                if ( !unverified && tunnel.why.compare( 0, 12, "server says:" ) == 0 )
+                    why = tunnel.why;
+                if ( unverified )
+                    SayServer( connector, "server     " + why.substr( 7 ) );
+                else if ( &tunnel == connector.probe )
+                    SayServer( connector, "server     no answer" );
                 if ( &tunnel == connector.probe )
-                {
-                    std::string const line = "server     no answer";
-                    if ( line != connector.serverLine )
-                        plat::Line( connector.serverLine = line );
-                    connector.probeAgain = now + 10;
-                }
-                BringDown( tunnel, tunnel.why.compare( 0, 12, "server says:" ) == 0 ? tunnel.why : std::string( "no answer from the server" ), now );
+                    connector.probeAgain = now + ( unverified ? 30 : 10 );
+                BringDown( tunnel, why, now );
             }
             else if ( now - tunnel.lastSent >= 0.25 )
             {
@@ -800,109 +638,108 @@ bool Tick( Connector & connector, Tunnel & tunnel, double now )
     return true;
 }
 
-std::string StateLine( Device & device )
+std::string StateLine( rclva::Agent::State const & state )
 {
-    std::lock_guard< std::mutex > lock( device.shared.mutex );
-    switch ( device.shared.stage )
+    switch ( state.stage )
     {
-    case Stage_Asking:
+    case rclva::Agent::Stage_Starting:
         return "state      asking";
-    case Stage_Pending:
-        return "state      not verified - code " + device.shared.code;
-    case Stage_Verified:
-        return "state      verified " + device.shared.certInfo.Identity() + " until " +
-               plat::Date( device.shared.certInfo.notAfter );
-    case Stage_Revoked:
+    case rclva::Agent::Stage_Pending:
+        return "state      not verified - code " + state.code;
+    case rclva::Agent::Stage_Verified:
+        return "state      verified " + state.cert.Identity() + " until " + plat::Date( state.cert.notAfter );
+    case rclva::Agent::Stage_Revoked:
         return "state      verification withdrawn";
+    case rclva::Agent::Stage_NoKey:
+        return "state      no device key";
     default:
-        return device.shared.reachable ? "state      not verified" : "state      not verified - authority not reached";
+        return state.reachable || state.asking ? "state      not verified" : "state      not verified - authority not reached";
     }
 }
 
-int Run( Options const & options )
+int Run( Options options )
 {
-    Device device;
-    device.options = options;
-
-    // --- this device ---
-    if ( device.options.dir.empty() )
-        device.options.dir = plat::DataDir();
-    if ( device.options.dir.empty() || !plat::MakeDir( device.options.dir ) )
+    // --- what was asked for ---
+    if ( options.dir.empty() )
+        options.dir = plat::DataDir();
+    if ( options.dir.empty() || !plat::MakeDir( options.dir ) )
     {
         plat::Line( "error      no folder for the device key" );
         return 2;
     }
-    if ( !rclva::ParseTrustList( device.options.authorities, device.shared.trust.trust ) ||
-         device.shared.trust.trust.empty() )
+    rclva::TrustList trust;
+    if ( !rclva::ParseTrustList( options.authorities, trust ) || trust.empty() )
     {
         plat::Line( "error      authorities" );
         return 2;
     }
-    if ( !device.options.authorityUrl.empty() && !st_HttpUrlAllowed( device.options.authorityUrl ) )
+    if ( !options.authorityUrl.empty() && !st_HttpUrlAllowed( options.authorityUrl ) )
     {
         // https, or plain http to this computer only
         plat::Line( "error      authority-url" );
         return 2;
     }
     Connector connector;
-    connector.device = &device;
-    connector.probe = NULL;
-    connector.probeAgain = 0;
-    if ( !plat::Resolve( device.options.server, 4534, connector.server ) )
+    if ( !plat::Resolve( options.server, 4534, connector.server ) )
     {
         plat::Line( "error      server" );
         return 2;
     }
+    if ( options.name.empty() )
+        options.name = plat::UserName();
+    options.name = rclva::Printable( options.name, 32 );
+    if ( options.name.empty() )
+        options.name = "player";
 
-    bool created = false;
-    if ( rclva::LoadOrCreateKeyFile( Join( device.options.dir, "rclva-device.key" ), std::string(), device.key, created ) != rclva::KeyFile_Ok )
+    // the build that is reported: the program this connector starts or was
+    // told of, else itself
+    std::string const & program = options.client.empty() ? options.buildOf : options.client;
+    connector.version = sn_version;
+    if ( !program.empty() )
+    {
+        std::string::size_type const slash = program.find_last_of( "/\\" );
+        connector.version += " " + rclva::Printable( program.substr( slash == std::string::npos ? 0 : slash + 1 ), 40 );
+    }
+
+    // --- this device: its key, its files, its standing with the authority ---
+    rclva::Agent::Options agent;
+    agent.role = rclva::Agent::Role_Client;
+    agent.dir = options.dir;
+    agent.authorities = options.authorities;
+    agent.url = options.authorityUrl;
+    agent.name = options.name;
+    agent.version = connector.version;
+    agent.buildOf = program;
+    agent.needBuild = true;
+    agent.enrolUnasked = true;     // this program is run in order to be verified
+    agent.http = &st_HttpRequest;
+    st_HttpsInit();
+    connector.agent.Configure( agent );
+
+    plat::Line( sn_version );
+    StatePtr state = connector.agent.Get();
+    for ( double const until = plat::Now() + 20; plat::Now() < until && !plat::Interrupted(); state = connector.agent.Get() )
+    {
+        if ( ( state->key && state->buildReady ) || state->stage == rclva::Agent::Stage_NoKey )
+            break;
+        std::vector< plat::Udp * > none;
+        plat::Wait( none, 20 );
+    }
+    if ( !state->key )
     {
         plat::Line( "error      device key" );
         return 2;
     }
-    device.fingerprint = rclva::DeviceFingerprint( device.key.pub );
-    device.certPath = Join( device.options.dir, "rclva-device.cert" );
-    if ( device.options.name.empty() )
-        device.options.name = plat::UserName();
-    device.options.name = rclva::Printable( device.options.name, 32 );
-    if ( device.options.name.empty() )
-        device.options.name = "player";
-
-    // the build that is reported: the program this connector starts, else itself
-    device.version = sn_version;
-    std::string const & program = device.options.client.empty() ? device.options.buildOf : device.options.client;
-    bool hashed;
-    if ( !program.empty() )
-    {
-        hashed = rclva::HashFile( program, device.build );
-        std::string::size_type const slash = program.find_last_of( "/\\" );
-        std::string const file = rclva::Printable( program.substr( slash == std::string::npos ? 0 : slash + 1 ), 40 );
-        device.version += " " + file;
-    }
-    else
-        hashed = rclva::BuildFingerprint( device.build );
-    if ( !hashed )
+    if ( !state->buildReady )
     {
         plat::Line( program.empty() ? "error      build" : "error      client" );
         return 2;
     }
-
-    plat::Line( sn_version );
-    plat::Line( "device     " + device.fingerprint );
-    plat::Line( "build      " + rclva::HexEncode( device.build, rclva::HashLen ) );
-
-    // what was kept from last time
-    {
-        std::string text;
-        if ( rclva::ReadTextFile( device.certPath, text, 8192 ) )
-            TakeCertificate( device, text, false );
-        for ( size_t i = 0; i < device.shared.trust.trust.size(); ++i )
-            if ( rclva::ReadTextFile( PolicyPath( device, device.shared.trust.trust[i].name ), text, rclva::MaxPolicyBody * 2 ) )
-                TakePolicy( device, text, false );
-    }
+    plat::Line( "device     " + state->fingerprint );
+    plat::Line( "build      " + rclva::HexEncode( state->build, rclva::HashLen ) );
 
     // --- the local end ---
-    connector.listenPort = device.options.listen > 0 ? device.options.listen : connector.server.port;
+    connector.listenPort = options.listen > 0 ? options.listen : connector.server.port;
     if ( !connector.listener.Open( 0x7F000001u, static_cast< uint16_t >( connector.listenPort ) ) || !connector.info.Open( 0, 0 ) )
     {
         plat::Line( "error      listen" );
@@ -914,19 +751,17 @@ int Run( Options const & options )
         plat::Line( line.str() );
     }
 
-    st_HttpsInit();
-    std::thread authority( &AuthorityThread, &device );
-
-    plat::Process client;
-    if ( !device.options.client.empty() )
+    plat::Process & client = connector.child;
+    connector.onlyChild = !options.client.empty();
+    if ( !options.client.empty() )
     {
         std::ostringstream port, address;
         port << connector.listenPort;
         address << "127.0.0.1:" << connector.listenPort;
         std::vector< std::string > arguments;
-        for ( size_t i = 0; i < device.options.clientArgs.size(); ++i )
-            arguments.push_back( Replaced( Replaced( device.options.clientArgs[i], "{port}", port.str() ), "{address}", address.str() ) );
-        if ( !plat::Launch( device.options.client, arguments, client ) )
+        for ( size_t i = 0; i < options.clientArgs.size(); ++i )
+            arguments.push_back( Replaced( Replaced( options.clientArgs[i], "{port}", port.str() ), "{address}", address.str() ) );
+        if ( !plat::Launch( options.client, arguments, client ) )
             plat::Line( "error      client" );
     }
 
@@ -934,29 +769,24 @@ int Run( Options const & options )
     std::string stateLine;
     std::vector< unsigned char > buffer( rclva::MaxDatagram + 64 );
     double const begun = plat::Now();
-    int lastGeneration = -1;
-    bool clientSeen = client.handle != 0;
+    bool const clientStarted = client.handle != 0;
     while ( !plat::Interrupted() )
     {
         double const now = plat::Now();
-        if ( device.options.runSeconds > 0 && now - begun > device.options.runSeconds )
+        if ( options.runSeconds > 0 && now - begun > options.runSeconds )
             break;
-        if ( clientSeen && !plat::Running( client ) )
+        if ( clientStarted && !plat::Running( client ) )
             break;      // the game it started has ended
 
         // say what has changed
-        int generation;
-        {
-            std::lock_guard< std::mutex > lock( device.shared.mutex );
-            generation = device.shared.generation;
-        }
-        if ( generation != lastGeneration )
-        {
-            lastGeneration = generation;
-            std::string const line = StateLine( device );
-            if ( line != stateLine )
-                plat::Line( stateLine = line );
-        }
+        state = connector.agent.Get();
+        std::string const line = StateLine( *state );
+        if ( line != stateLine )
+            plat::Line( stateLine = line );
+        std::vector< std::string > const log = connector.agent.TakeLog();
+        if ( options.verbose )
+            for ( size_t i = 0; i < log.size(); ++i )
+                plat::Line( log[i] );
 
         // a look at the server now and then while nobody plays: who it is, whether it answers
         if ( !connector.probe && now >= connector.probeAgain && connector.tunnels.empty() )
@@ -1049,11 +879,7 @@ int Run( Options const & options )
         delete i->second;
     }
     delete connector.probe;
-    {
-        std::lock_guard< std::mutex > lock( device.shared.mutex );
-        device.shared.quit = true;
-    }
-    authority.join();
+    connector.agent.Stop();
     plat::Forget( client );
     return 0;
 }
@@ -1070,7 +896,7 @@ int main( int argc, char ** argv )
         return 2;
     if ( options.server.empty() || options.authorities.empty() )
     {
-        plat::Line( "usage: rclva-connect --server <host:port> --authorities <name=key,...> --authority-url <url>" );
+        Usage();
         return 2;
     }
     return Run( options );

@@ -1133,6 +1133,15 @@ bool WriteTextFile( std::string const & path, std::string const & text )
     return WriteSmallFile( path, text, false ) == KeyFile_Ok;
 }
 
+void RemoveFile( std::string const & path )
+{
+#ifdef _WIN32
+    DeleteFileW( Wide( path ).c_str() );
+#else
+    unlink( path.c_str() );
+#endif
+}
+
 // ---------------------------------------------------------------------------
 // trusted authorities
 // ---------------------------------------------------------------------------
@@ -2184,6 +2193,7 @@ Handshake::Handshake( bool initiator, KeyPair const & staticKey )
     memset( rs_, 0, sizeof( rs_ ) );
     memset( re_, 0, sizeof( re_ ) );
     memset( k_, 0, sizeof( k_ ) );
+    memset( &saved_, 0, sizeof( saved_ ) );
 
     // InitializeSymmetric: the name is exactly HashLen long, so h is the name
     memcpy( h_, sn_protocolName, HashLen );
@@ -2205,8 +2215,41 @@ void Handshake::WipeSecrets()
     e_.Clear();
     Wipe( ck_, sizeof( ck_ ) );
     Wipe( k_, sizeof( k_ ) );
+    Wipe( &saved_, sizeof( saved_ ) );
     haveK_ = false;
     haveE_ = false;
+}
+
+void Handshake::Checkpoint()
+{
+    saved_.have = !failed_;
+    saved_.step = step_;
+    memcpy( saved_.rs, rs_, KeyLen );
+    memcpy( saved_.re, re_, KeyLen );
+    memcpy( saved_.ck, ck_, HashLen );
+    memcpy( saved_.h, h_, HashLen );
+    memcpy( saved_.k, k_, KeyLen );
+    saved_.haveRs = haveRs_;
+    saved_.haveRe = haveRe_;
+    saved_.haveK = haveK_;
+    saved_.n = n_;
+}
+
+void Handshake::Rollback()
+{
+    if ( !saved_.have || failed_ )
+        return;
+    step_ = saved_.step;
+    memcpy( rs_, saved_.rs, KeyLen );
+    memcpy( re_, saved_.re, KeyLen );
+    memcpy( ck_, saved_.ck, HashLen );
+    memcpy( h_, saved_.h, HashLen );
+    memcpy( k_, saved_.k, KeyLen );
+    haveRs_ = saved_.haveRs;
+    haveRe_ = saved_.haveRe;
+    haveK_ = saved_.haveK;
+    n_ = saved_.n;
+    Wipe( &saved_, sizeof( saved_ ) );
 }
 
 bool Handshake::Fail()
@@ -2623,7 +2666,7 @@ ClientSession::Setup::Setup(): helloBytes( MinHelloDatagram )
 
 ClientSession::ClientSession( Setup const & setup )
     : setup_( setup ), handshake_( new Handshake( true, setup.key ) ), state_( State_New ),
-      serverFault_( Doc_Ok ), serverRequired_( false ), serverPolicySeq_( 0 )
+      serverFault_( Doc_Ok ), suspectOffers_( 0 ), serverRequired_( false ), serverPolicySeq_( 0 )
 {
     // the handshake has its own copy of the key; this one is not needed again
     setup_.key.Clear();
@@ -2684,17 +2727,20 @@ ClientSession::Event ClientSession::Receive( const unsigned char * datagram, siz
 
     if ( type == Kind_Offer )
     {
-        if ( state_ != State_Hello )
+        if ( state_ != State_Hello || suspectOffers_ >= MaxSuspectOffers )
             return Event_None;
 
         // A datagram that is not an authentic message 2 changes nothing.
+        handshake_->Checkpoint();
         Bytes payload;
         if ( !handshake_->Read( datagram + HeaderLen, len - HeaderLen, payload ) )
             return Event_None;
 
         // From here on it is the answer of whoever holds the static key in
-        // it. Is that key a verified server's? Nothing about this device is
-        // sent before that is settled.
+        // it, and that can be anyone: message 1 goes out in the clear, and
+        // whoever sees it can answer with a key of their own. Is that key a
+        // verified server's? Nothing about this device is sent before that is
+        // settled, and an answer that fails it is no answer at all.
         ServerOffer offer;
         Certificate cert;
         DocResult fault = Doc_Malformed;
@@ -2709,11 +2755,12 @@ ClientSession::Event ClientSession::Receive( const unsigned char * datagram, siz
         }
         if ( fault != Doc_Ok )
         {
+            // Not the server, or not a verified one: dropped, the handshake
+            // as it was before, still waiting for a message 2 that holds.
+            handshake_->Rollback();
             serverFault_ = fault;
-            handshake_->Abort();
-            pending_.clear();
-            state_ = State_Unverified;
-            return Event_Server;
+            ++suspectOffers_;
+            return Event_None;
         }
 
         server_ = cert;
@@ -2795,6 +2842,15 @@ ClientSession::Event ClientSession::Receive( const unsigned char * datagram, siz
     }
 
     return Event_None;
+}
+
+void ClientSession::TimedOut()
+{
+    if ( state_ != State_Hello && state_ != State_Proof )
+        return;
+    state_ = ( state_ == State_Hello && serverFault_ != Doc_Ok ) ? State_Unverified : State_Failed;
+    handshake_->Abort();
+    pending_.clear();
 }
 
 bool ClientSession::Seal( const unsigned char * game, size_t len, Bytes & out )

@@ -10,10 +10,13 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #else
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -563,6 +566,231 @@ bool Running( Process const & process )
 #else
     int status = 0;
     return waitpid( static_cast< pid_t >( process.handle ), &status, WNOHANG ) == 0;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// who holds a local port
+// ---------------------------------------------------------------------------
+
+#ifdef _WIN32
+// the user a token belongs to; empty on any failure
+static std::vector< unsigned char > UserOfToken( HANDLE token )
+{
+    std::vector< unsigned char > out;
+    DWORD size = 0;
+    GetTokenInformation( token, TokenUser, NULL, 0, &size );
+    if ( size == 0 || size > 4096 )
+        return out;
+    std::vector< unsigned char > buffer( size );
+    if ( !GetTokenInformation( token, TokenUser, &buffer[0], size, &size ) )
+        return out;
+    PSID const sid = reinterpret_cast< TOKEN_USER * >( &buffer[0] )->User.Sid;
+    if ( !IsValidSid( sid ) )
+        return out;
+    DWORD const length = GetLengthSid( sid );
+    out.assign( reinterpret_cast< unsigned char * >( sid ), reinterpret_cast< unsigned char * >( sid ) + length );
+    return out;
+}
+
+static bool SameUserAsThis( unsigned long pid )
+{
+    HANDLE mine = NULL;
+    if ( !OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &mine ) )
+        return false;
+    std::vector< unsigned char > const me = UserOfToken( mine );
+    CloseHandle( mine );
+
+    HANDLE const process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast< DWORD >( pid ) );
+    if ( !process )
+        return false;       // another user's, or gone: not ours either way
+    HANDLE theirs = NULL;
+    bool same = false;
+    if ( OpenProcessToken( process, TOKEN_QUERY, &theirs ) )
+    {
+        std::vector< unsigned char > const them = UserOfToken( theirs );
+        same = !me.empty() && me == them;
+        CloseHandle( theirs );
+    }
+    CloseHandle( process );
+    return same;
+}
+#endif
+
+Owner OwnerOfUdpPort( uint16_t port )
+{
+    Owner owner;
+#ifdef _WIN32
+    ULONG size = 0;
+    GetExtendedUdpTable( NULL, &size, FALSE, AF_INET, UDP_TABLE_OWNER_PID, 0 );
+    if ( size == 0 || size > ( 16u << 20 ) )
+        return owner;
+    std::vector< unsigned char > buffer( size + 4096 );
+    size = static_cast< ULONG >( buffer.size() );
+    if ( GetExtendedUdpTable( &buffer[0], &size, FALSE, AF_INET, UDP_TABLE_OWNER_PID, 0 ) != NO_ERROR )
+        return owner;
+    MIB_UDPTABLE_OWNER_PID const * const table = reinterpret_cast< MIB_UDPTABLE_OWNER_PID const * >( &buffer[0] );
+    bool found = false;
+    DWORD pid = 0;
+    for ( DWORD i = 0; i < table->dwNumEntries; ++i )
+    {
+        MIB_UDPROW_OWNER_PID const & row = table->table[i];
+        if ( ntohs( static_cast< u_short >( row.dwLocalPort ) ) != port )
+            continue;
+        // bound to every address, or to a loopback one: it can send from 127.0.0.1
+        uint32_t const address = ntohl( row.dwLocalAddr );
+        if ( address != 0 && ( address >> 24 ) != 127 )
+            continue;
+        if ( found && row.dwOwningPid != pid )
+            return owner;   // two holders: nobody is named
+        found = true;
+        pid = row.dwOwningPid;
+    }
+    if ( !found || pid == 0 )
+        return owner;
+    owner.known = true;
+    owner.pid = pid;
+    owner.sameUser = SameUserAsThis( pid );
+#elif defined( __linux__ )
+    // /proc/net/udp: "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode ..."
+    FILE * const file = fopen( "/proc/net/udp", "r" );
+    if ( !file )
+        return owner;
+    char line[512];
+    bool found = false, clash = false;
+    unsigned long uid = 0, inode = 0;
+    while ( fgets( line, sizeof( line ), file ) )
+    {
+        unsigned int address = 0, localPort = 0;
+        unsigned long rowUid = 0, rowInode = 0;
+        if ( sscanf( line, " %*d: %8X:%4X %*s %*s %*s %*s %*s %*s %*s %lu %*s %lu", &address, &localPort, &rowUid, &rowInode ) != 4 )
+            continue;
+        if ( localPort != port )
+            continue;
+        uint32_t const host = ntohl( address );
+        if ( host != 0 && ( host >> 24 ) != 127 )
+            continue;
+        if ( found && rowInode != inode )
+            clash = true;
+        found = true;
+        uid = rowUid;
+        inode = rowInode;
+    }
+    fclose( file );
+    if ( !found || clash )
+        return owner;
+    owner.sameUser = uid == static_cast< unsigned long >( getuid() );
+    // which process: the one that has this socket open (only this user's can be looked into)
+    char wanted[64];
+    snprintf( wanted, sizeof( wanted ), "socket:[%lu]", inode );
+    DIR * const proc = opendir( "/proc" );
+    if ( !proc )
+        return owner;
+    unsigned long pid = 0;
+    int holders = 0;
+    for ( dirent * entry = readdir( proc ); entry; entry = readdir( proc ) )
+    {
+        char * end = NULL;
+        unsigned long const candidate = strtoul( entry->d_name, &end, 10 );
+        if ( candidate == 0 || !end || *end )
+            continue;
+        char path[64];
+        snprintf( path, sizeof( path ), "/proc/%lu/fd", candidate );
+        DIR * const fds = opendir( path );
+        if ( !fds )
+            continue;
+        bool has = false;
+        for ( dirent * fd = readdir( fds ); fd && !has; fd = readdir( fds ) )
+        {
+            char link[96], target[96];
+            snprintf( link, sizeof( link ), "/proc/%lu/fd/%s", candidate, fd->d_name );
+            ssize_t const n = readlink( link, target, sizeof( target ) - 1 );
+            if ( n > 0 )
+            {
+                target[n] = 0;
+                has = strcmp( target, wanted ) == 0;
+            }
+        }
+        closedir( fds );
+        if ( has )
+        {
+            pid = candidate;
+            ++holders;
+        }
+    }
+    closedir( proc );
+    // a socket shared by several processes (inherited) names nobody for sure
+    if ( holders == 1 )
+    {
+        owner.known = true;
+        owner.pid = pid;
+    }
+#else
+    // not written for this system yet: nobody can be named, so nobody is served
+    (void)port;
+#endif
+    return owner;
+}
+
+bool IsOrDescendsFrom( unsigned long pid, Process const & ancestor )
+{
+    if ( !ancestor.handle || pid == 0 )
+        return false;
+#ifdef _WIN32
+    DWORD const wanted = GetProcessId( reinterpret_cast< HANDLE >( ancestor.handle ) );
+    if ( wanted == 0 )
+        return false;
+    if ( pid == wanted )
+        return true;
+    HANDLE const snapshot = CreateToolhelp32Snapshot( TH32CS_SNAPPROCESS, 0 );
+    if ( snapshot == INVALID_HANDLE_VALUE )
+        return false;
+    std::vector< std::pair< DWORD, DWORD > > parents;
+    PROCESSENTRY32W entry;
+    entry.dwSize = sizeof( entry );
+    if ( Process32FirstW( snapshot, &entry ) )
+        do
+            parents.push_back( std::make_pair( entry.th32ProcessID, entry.th32ParentProcessID ) );
+        while ( Process32NextW( snapshot, &entry ) );
+    CloseHandle( snapshot );
+    DWORD at = static_cast< DWORD >( pid );
+    for ( int steps = 0; steps < 16; ++steps )
+    {
+        DWORD parent = 0;
+        for ( size_t i = 0; i < parents.size(); ++i )
+            if ( parents[i].first == at )
+                parent = parents[i].second;
+        if ( parent == 0 )
+            return false;
+        if ( parent == wanted )
+            return true;
+        at = parent;
+    }
+    return false;
+#else
+    unsigned long const wanted = static_cast< unsigned long >( ancestor.handle );
+    unsigned long at = pid;
+    for ( int steps = 0; steps < 16; ++steps )
+    {
+        if ( at == wanted )
+            return true;
+        char path[64];
+        snprintf( path, sizeof( path ), "/proc/%lu/stat", at );
+        FILE * const file = fopen( path, "r" );
+        if ( !file )
+            return false;
+        char text[512];
+        size_t const n = fread( text, 1, sizeof( text ) - 1, file );
+        fclose( file );
+        text[n] = 0;
+        // "pid (name) state ppid ...": the name can hold anything, so from the last ')'
+        char const * const close = strrchr( text, ')' );
+        unsigned long parent = 0;
+        if ( !close || sscanf( close + 1, " %*c %lu", &parent ) != 1 || parent <= 1 )
+            return false;
+        at = parent;
+    }
+    return false;
 #endif
 }
 

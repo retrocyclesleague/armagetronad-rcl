@@ -163,6 +163,8 @@ bool HashFile( std::string const & path, unsigned char out[HashLen] );
 bool ReadTextFile( std::string const & path, std::string & text, size_t most );
 //! writes a small text file through a temporary file beside it
 bool WriteTextFile( std::string const & path, std::string const & text );
+//! removes a file, if it is there
+void RemoveFile( std::string const & path );
 
 //! SHA-256 of the running executable (the build fingerprint). Reads the whole
 //! file: call it off the frame path.
@@ -551,6 +553,13 @@ public:
     //! Gives up: wipes the secrets; nothing works after this.
     void Abort();
 
+    //! Remembers the handshake as it stands; Rollback() puts it back there. A
+    //! message can read as a Noise message and still not be the peer's (anyone
+    //! can answer message 1 with a message 2 of their own): whoever finds that
+    //! out after Read() goes back to before it and waits for the real one.
+    void Checkpoint();
+    void Rollback();
+
     //! messages done so far, 0 to 3
     int Step() const { return step_; }
     bool Failed() const { return failed_; }
@@ -607,6 +616,17 @@ private:
 #ifdef RCLVA_SELFTEST
     bool fixedE_;
 #endif
+
+    // Checkpoint()'s copy of what reading a message changes
+    struct Saved
+    {
+        bool have;
+        int step;
+        unsigned char rs[KeyLen], re[KeyLen], ck[HashLen], h[HashLen], k[KeyLen];
+        bool haveRs, haveRe, haveK;
+        uint64_t n;
+    };
+    Saved saved_;
 };
 
 // ---------------------------------------------------------------------------
@@ -691,9 +711,9 @@ public:
         State_Admitted,         //!< the server let this device in
         State_Refused,          //!< the server's result was not 0: GetResult()
         State_NoCertificate,    //!< the server is a verified one; this device has no certificate to show
-        State_Unverified,       //!< the server did not prove it is a verified one: ServerFault()
+        State_Unverified,       //!< time ran out, and what answered did not prove it is a verified server: ServerFault()
         State_Closed,           //!< the server ended the session
-        State_Failed            //!< something on this side failed
+        State_Failed            //!< time ran out with no answer, or something on this side failed
     };
 
     enum Event
@@ -718,7 +738,21 @@ public:
 
     //! A datagram from the server's address. now is unix time, for the
     //! server's certificate. For Event_Data, out is the game datagram.
+    //!
+    //! A message 2 is the server's only when the certificate in it verifies
+    //! and is for the key the handshake authenticated. One that reads as a
+    //! Noise message and fails that is dropped like one whose tag fails, the
+    //! handshake put back as it was (anyone who sees message 1 can make one):
+    //! Event_None, and ServerFault() says what was wrong with the last one.
+    //! At most MaxSuspectOffers of them are worked on.
     Event Receive( const unsigned char * datagram, size_t len, int64_t now, Bytes & out );
+
+    //! The caller has waited long enough for an answer (the handshake is the
+    //! caller's to time). Ends it: State_Unverified when something answered
+    //! that was not a verified server, State_Failed when nothing did.
+    void TimedOut();
+
+    enum { MaxSuspectOffers = 8 };
 
     //! a game datagram, protected for the server; false unless admitted
     bool Seal( const unsigned char * game, size_t len, Bytes & out );
@@ -753,6 +787,7 @@ private:
     Result result_;
     Result refusal_;
     DocResult serverFault_;
+    int suspectOffers_;
     Certificate server_;
     bool serverRequired_;
     uint32_t serverPolicySeq_;

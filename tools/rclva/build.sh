@@ -29,7 +29,7 @@ case "$(uname -s)" in
     EXE=".exe"
     # libcrypto.a by name, so the import library of the DLL is never picked
     CRYPTO="-l:libcrypto.a -lws2_32 -lgdi32 -lcrypt32 -lbcrypt -luser32 -ladvapi32"
-    NET="-lwinhttp -lws2_32 -lshell32"
+    NET="-lwinhttp -lws2_32 -lshell32 -liphlpapi"
     STATIC="-static -static-libgcc -static-libstdc++ -s"
     HARDEN="-Wl,--dynamicbase,--nxcompat,--high-entropy-va -Wl,--no-insert-timestamp"
     ;;
@@ -61,7 +61,7 @@ fi
 if test "${WHAT}" = all || test "${WHAT}" = connect; then
   if test -f "${HERE}/connect.cpp"; then
     "${CXX}" ${FLAGS} \
-      "${HERE}/connect.cpp" "${HERE}/platform.cpp" "${CORE}" \
+      "${HERE}/connect.cpp" "${HERE}/platform.cpp" "${CORE}" "${ROOT}/src/network/nRclvaAgent.cpp" \
       "${ROOT}/src/tools/tJson.cpp" "${ROOT}/src/tools/tHttps.cpp" "${ROOT}/src/tools/tHttp.cpp" \
       -o "${OUT}/rclva-connect${EXE}" ${STATIC} ${HARDEN} ${CRYPTO} ${NET}
     echo "built ${OUT}/rclva-connect${EXE}"
