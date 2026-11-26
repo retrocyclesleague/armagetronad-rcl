@@ -2,3 +2,7 @@
 *.hdr binary
 *.rclmesh binary
 *.png binary
+
+# RCLVA: the vectors are compared byte for byte, and the build script runs under any bash
+tools/rclva/vectors.json -text
+tools/rclva/*.sh text eol=lf
