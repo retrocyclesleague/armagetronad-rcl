@@ -41,6 +41,7 @@ void sg_RclSettingsAdvanced( uMenu * ){}
 #include "gHud.h"
 #include "gWall.h"
 #include "nNetwork.h"
+#include "nRclva.h"
 #include "rGL.h"
 #include "rGPUTimer.h"
 #include "rPost.h"
@@ -52,6 +53,7 @@ void sg_RclSettingsAdvanced( uMenu * ){}
 #include "uMenu.h"
 #include "uRclTheme.h"
 #include "uLineEdit.h"
+#include "uClipboard.h"
 
 #include <algorithm>
 #include <cmath>
@@ -738,6 +740,65 @@ void gSettingsPage::Build()
                 return std::string( static_cast< char const * >( tColoredString::RemoveColors( ePlayer::RclIdentity() ) ) );
             return "sign in";
         } ) );
+
+        // (RCLVA) this device as a verified client: its fingerprint, where it
+        // stands, and the one thing to do about it. There only when trusted
+        // authorities are set.
+        {
+            nRclva::DeviceInfo device;
+            nRclva::GetDeviceInfo( device );
+            if ( device.state != nRclva::Device_Off )
+            {
+                rows_.push_back( Section( "verified client" ) );
+                // Enter puts the fingerprint on the clipboard, to send to whoever verifies
+                rows_.push_back( Action( "device", []()
+                {
+                    nRclva::DeviceInfo now;
+                    nRclva::GetDeviceInfo( now );
+                    if ( now.fingerprint.Len() > 1 )
+                        su_ClipboardSet( std::string( static_cast< char const * >( now.fingerprint ) ) );
+                }, []() -> std::string
+                {
+                    nRclva::DeviceInfo now;
+                    nRclva::GetDeviceInfo( now );
+                    return now.fingerprint.Len() > 1 ? std::string( static_cast< char const * >( now.fingerprint ) ) : std::string( "..." );
+                } ) );
+                // Enter asks to be verified (or how a request stands), under the
+                // name signed in with, else the player's
+                rows_.push_back( Action( "verify", []()
+                {
+                    tString name;
+                    if ( ePlayer::RclAuthenticated() )
+                        name = tColoredString::RemoveColors( ePlayer::RclIdentity() );
+                    else if ( ePlayer::PlayerConfig( 0 ) )
+                        name = tColoredString::RemoveColors( ePlayer::PlayerConfig( 0 )->Name() );
+                    int const at = name.StrPos( "@" );
+                    if ( at > 0 )
+                        name = name.SubStr( 0, at );
+                    nRclva::RequestVerification( name );
+                }, []() -> std::string
+                {
+                    nRclva::DeviceInfo now;
+                    nRclva::GetDeviceInfo( now );
+                    switch ( now.state )
+                    {
+                    case nRclva::Device_Verified:
+                        return std::string( "verified " ) + static_cast< char const * >( now.identity ) + " until " +
+                               static_cast< char const * >( now.until );
+                    case nRclva::Device_Pending:
+                        return std::string( "code " ) + static_cast< char const * >( now.code );
+                    case nRclva::Device_Revoked:
+                        return "withdrawn";
+                    case nRclva::Device_Error:
+                        return "no device key";
+                    case nRclva::Device_Starting:
+                        return "...";
+                    default:
+                        return now.asking ? "asking" : "not verified";
+                    }
+                } ) );
+            }
+        }
         break;
     case Tab_Advanced:
         if ( sg_settingsAdvanced )
