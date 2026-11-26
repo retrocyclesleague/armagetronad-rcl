@@ -78,8 +78,6 @@ namespace plat
     void RemoveFile( std::string const & path );
     //! the program's arguments as UTF-8 (without its own name)
     std::vector< std::string > Arguments( int argc, char ** argv );
-    //! what the user is called on this computer, for the name to claim when enrolling
-    std::string UserName();
 
     //! a program that was started
     struct Process

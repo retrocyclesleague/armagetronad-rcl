@@ -458,20 +458,6 @@ std::string ProgramDir()
     return slash == std::string::npos ? std::string() : path.substr( 0, slash + 1 );
 }
 
-std::string UserName()
-{
-#ifdef _WIN32
-    wchar_t name[257];
-    DWORD size = 257;
-    if ( GetUserNameW( name, &size ) && size > 1 )
-        return Narrow( std::wstring( name, size - 1 ) );
-    return std::string();
-#else
-    passwd const * const entry = getpwuid( getuid() );
-    return entry && entry->pw_name ? entry->pw_name : "";
-#endif
-}
-
 // ---------------------------------------------------------------------------
 // starting a program
 // ---------------------------------------------------------------------------

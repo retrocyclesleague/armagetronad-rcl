@@ -692,21 +692,18 @@ int Run( Options options )
         plat::Line( "error      server" );
         return 2;
     }
-    if ( options.name.empty() )
-        options.name = plat::UserName();
+    // The name claimed when asking to be verified is what the player chose
+    // (--name), never anything of this computer's: no account name, no host
+    // name, no path or file name goes to an authority or a server (C5).
     options.name = rclva::Printable( options.name, 32 );
     if ( options.name.empty() )
         options.name = "player";
 
     // the build that is reported: the program this connector starts or was
-    // told of, else itself
+    // told of, else itself. Its fingerprint says which program; its name on
+    // this computer is nobody's business.
     std::string const & program = options.client.empty() ? options.buildOf : options.client;
     connector.version = sn_version;
-    if ( !program.empty() )
-    {
-        std::string::size_type const slash = program.find_last_of( "/\\" );
-        connector.version += " " + rclva::Printable( program.substr( slash == std::string::npos ? 0 : slash + 1 ), 40 );
-    }
 
     // --- this device: its key, its files, its standing with the authority ---
     rclva::Agent::Options agent;
