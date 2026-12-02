@@ -122,6 +122,29 @@ void Line( std::string const & text )
     fflush( stdout );
 }
 
+bool EnvSet( char const * name )
+{
+    char const * const value = getenv( name );
+    return value && *value;
+}
+
+// The caller has checked the address: https (or http to this computer) and
+// plain characters only. It goes to the system as a document to open, not
+// through a shell.
+bool OpenUrl( std::string const & url )
+{
+#ifdef _WIN32
+    std::wstring const wide = Wide( url );
+    if ( wide.empty() )
+        return false;
+    HINSTANCE const answer = ShellExecuteW( NULL, L"open", wide.c_str(), NULL, NULL, SW_SHOWNORMAL );
+    return reinterpret_cast< INT_PTR >( answer ) > 32;
+#else
+    (void)url;
+    return false;   // not for this system yet: the address is printed for the player
+#endif
+}
+
 // ---------------------------------------------------------------------------
 // addresses
 // ---------------------------------------------------------------------------

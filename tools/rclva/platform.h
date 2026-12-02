@@ -112,6 +112,11 @@ namespace plat
     //! true if pid is that process, or was started by it or by one it started
     bool IsOrDescendsFrom( unsigned long pid, Process const & ancestor );
 
+    //! true if that environment variable is set to anything but nothing
+    bool EnvSet( char const * name );
+    //! hands an address to the system to open in the player's browser; true if it took it
+    bool OpenUrl( std::string const & url );
+
     //! Ctrl-C or the window's close button was used: time to end
     bool Interrupted();
     //! prints a line of UTF-8 text and flushes

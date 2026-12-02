@@ -63,6 +63,7 @@ struct Options
     std::string server;
     std::string authorities;
     std::string authorityUrl;
+    std::string linkUrl;    // the page where a signed-in player confirms this device (C8)
     int listen;
     std::string dir;
     std::string name;
@@ -83,6 +84,8 @@ bool SetOption( Options & options, std::string const & key, std::string const & 
         options.authorities = value;
     else if ( key == "authority-url" )
         options.authorityUrl = value;
+    else if ( key == "link-url" )
+        options.linkUrl = value;
     else if ( key == "listen" )
         options.listen = atoi( value.c_str() );
     else if ( key == "dir" )
@@ -280,6 +283,7 @@ struct Connector
     // whom it serves
     plat::Process child;            // the game client it started, if it did
     bool onlyChild;
+    bool linked;                    // there is a page to confirm this device on (link-url)
     struct Seen
     {
         bool ours;
@@ -289,7 +293,7 @@ struct Connector
     std::map< uint16_t, Seen > seen;    // local source ports, and who holds them
     double lastForeignDeny;
 
-    Connector(): probe( NULL ), probeAgain( 0 ), listenPort( 0 ), onlyChild( false ), lastForeignDeny( 0 ){}
+    Connector(): probe( NULL ), probeAgain( 0 ), listenPort( 0 ), onlyChild( false ), linked( false ), lastForeignDeny( 0 ){}
 };
 
 // Is the sender of a local datagram the game client this connector serves?
@@ -346,6 +350,9 @@ std::string NotVerifiedText( Connector & connector )
     switch ( state->stage )
     {
     case rclva::Agent::Stage_Pending:
+        // with a page to confirm on, the player types nothing: the browser has the code
+        if ( connector.linked )
+            return "not verified - confirm in your browser (code " + state->code + ")";
         return "not verified - code " + state->code;
     case rclva::Agent::Stage_Revoked:
         return "verification withdrawn";
@@ -639,6 +646,38 @@ bool Tick( Connector & connector, Tunnel & tunnel, double now )
     return true;
 }
 
+// A code as the authority makes them: letters, digits and a dash, nothing a
+// URL or a shell could read as anything else.
+bool CodeIsPlain( std::string const & code )
+{
+    if ( code.empty() || code.size() > 16 )
+        return false;
+    for ( size_t i = 0; i < code.size(); ++i )
+    {
+        char const c = code[i];
+        if ( !( ( c >= 'A' && c <= 'Z' ) || ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '-' ) )
+            return false;
+    }
+    return true;
+}
+
+// The page a player confirms this device on: https (or http to this
+// computer, for tests), a host and a path of plain characters, no query,
+// no fragment, nothing to escape.
+bool LinkUrlAllowed( std::string const & url )
+{
+    if ( url.size() > 200 || !st_HttpUrlAllowed( url ) )
+        return false;
+    for ( size_t i = 0; i < url.size(); ++i )
+    {
+        char const c = url[i];
+        if ( !( ( c >= 'A' && c <= 'Z' ) || ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) ||
+                c == ':' || c == '/' || c == '.' || c == '-' || c == '_' || c == '~' ) )
+            return false;
+    }
+    return true;
+}
+
 std::string StateLine( rclva::Agent::State const & state )
 {
     switch ( state.stage )
@@ -678,6 +717,12 @@ int Run( Options options )
     {
         // https, or plain http to this computer only
         plat::Line( "error      authority-url" );
+        return 2;
+    }
+    if ( !options.linkUrl.empty() && !LinkUrlAllowed( options.linkUrl ) )
+    {
+        // as authority-url, and nothing in it but a plain address: it is handed to the system to open
+        plat::Line( "error      link-url" );
         return 2;
     }
     if ( !plat::CanNameOwners() )
@@ -771,6 +816,8 @@ int Run( Options options )
 
     // --- the loop ---
     std::string stateLine;
+    std::string linkedCode;     // the code the browser was last opened for
+    connector.linked = !options.linkUrl.empty();
     std::vector< unsigned char > buffer( rclva::MaxDatagram + 64 );
     double const begun = plat::Now();
     bool const clientStarted = client.handle != 0;
@@ -787,6 +834,18 @@ int Run( Options options )
         std::string const line = StateLine( *state );
         if ( line != stateLine )
             plat::Line( stateLine = line );
+
+        // Waiting to be verified, and there is a page for it: open it once per
+        // code, with the code behind '#', which a browser keeps to itself (it
+        // is not sent to the site's server or written to its log). The player
+        // confirms there with one click; nothing is typed.
+        if ( connector.linked && state->stage == rclva::Agent::Stage_Pending && state->code != linkedCode && CodeIsPlain( state->code ) )
+        {
+            linkedCode = state->code;
+            std::string const url = options.linkUrl + "#code=" + state->code;
+            bool const opened = !plat::EnvSet( "RCLVA_NO_BROWSER" ) && plat::OpenUrl( url );
+            plat::Line( std::string( opened ? "browser    opened " : "browser    not opened " ) + url );
+        }
         std::vector< std::string > const log = connector.agent.TakeLog();
         if ( options.verbose )
             for ( size_t i = 0; i < log.size(); ++i )

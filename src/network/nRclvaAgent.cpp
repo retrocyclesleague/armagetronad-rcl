@@ -113,8 +113,8 @@ public:
     AgentWorker()
         : running_( false ), quit_( false ), optionsGeneration_( 0 ), askNow_( false ), enrolNow_( false ),
           published_( new Agent::State ), takenGeneration_( 0 ), told_( Told_Nothing ), keyTried_( false ),
-          buildTried_( false ), certEvaluated_( false ), nextKey_( 0 ), nextFiles_( 0 ), nextAsk_( 0 ),
-          changed_( false )
+          buildTried_( false ), certEvaluated_( false ), everAnswered_( false ), askedAgain_( false ),
+          nextKey_( 0 ), nextFiles_( 0 ), nextAsk_( 0 ), changed_( false )
     {
     }
 
@@ -200,6 +200,8 @@ private:
     Agent::State work_;
     Told told_;
     bool keyTried_, buildTried_, certEvaluated_;
+    bool everAnswered_;     //!< the authority has answered about this device in this run
+    bool askedAgain_;       //!< asked to be verified once more after finding it withdrawn
     std::string certText_;
     std::map< std::string, std::string > policyText_;
     double nextKey_, nextFiles_, nextAsk_;
@@ -244,6 +246,7 @@ private:
         work_.generation = generation;
         told_ = Told_Nothing;
         keyTried_ = buildTried_ = certEvaluated_ = false;
+        everAnswered_ = false;      // other settings: another authority, perhaps
         certText_.clear();
         policyText_.clear();
         nextKey_ = nextFiles_ = nextAsk_ = 0;
@@ -507,9 +510,18 @@ private:
                                        "/rclva/v1/cert?key=" + Base64UrlEncode( work_.key->pub, KeyLen ),
                                        std::string(), std::string(), body, 16384, 6 );
         bool answered = Answer( status, body, unknown );
-        if ( answered && unknown && !Quitting() && ( enrol || current_.enrolUnasked ) &&
+        // A device that finds its verification withdrawn when it starts asks
+        // once more: the authority lets a device back that its own player
+        // removed, and says "revoked" again to one an admin revoked. Once per
+        // run, and not when the withdrawal arrives while it is running.
+        bool const again = answered && told_ == Told_Revoked && !everAnswered_ && !askedAgain_;
+        if ( answered )
+            everAnswered_ = true;
+        if ( answered && ( unknown || again ) && !Quitting() && ( enrol || current_.enrolUnasked ) &&
              ( work_.buildReady || !current_.needBuild ) )
         {
+            if ( again )
+                askedAgain_ = true;
             std::string const request =
                 std::string( "{\"kind\":" ) + ( current_.role == Agent::Role_Server ? "\"server\"" : "\"client\"" ) +
                 ",\"key\":" + JsonText( Base64Encode( work_.key->pub, KeyLen ) ) +
