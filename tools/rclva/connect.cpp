@@ -64,6 +64,7 @@ struct Options
     std::string authorities;
     std::string authorityUrl;
     std::string linkUrl;    // the page where a signed-in player confirms this device (C8)
+    double linkWait;        // how long the game it starts is held back for that, in seconds (C9)
     int listen;
     std::string dir;
     std::string name;
@@ -73,7 +74,7 @@ struct Options
     double runSeconds;      // for tests: end by itself after this long; 0: never
     bool verbose;           // also say what the agent thread logs
 
-    Options(): listen( 0 ), runSeconds( 0 ), verbose( false ){}
+    Options(): linkWait( 600 ), listen( 0 ), runSeconds( 0 ), verbose( false ){}
 };
 
 bool SetOption( Options & options, std::string const & key, std::string const & value )
@@ -86,6 +87,8 @@ bool SetOption( Options & options, std::string const & key, std::string const & 
         options.authorityUrl = value;
     else if ( key == "link-url" )
         options.linkUrl = value;
+    else if ( key == "link-wait" )
+        options.linkWait = atof( value.c_str() );
     else if ( key == "listen" )
         options.listen = atoi( value.c_str() );
     else if ( key == "dir" )
@@ -678,6 +681,56 @@ bool LinkUrlAllowed( std::string const & url )
     return true;
 }
 
+std::string StateLine( rclva::Agent::State const & state );
+
+// Waiting to be verified, and there is a page for it: open it once per
+// code, with the code behind '#', which a browser keeps to itself (it is
+// not sent to the site's server or written to its log). The player
+// confirms there with one click; nothing is typed.
+void OpenLinkOnce( Options const & options, rclva::Agent::State const & state, std::string & linkedCode )
+{
+    if ( options.linkUrl.empty() || state.stage != rclva::Agent::Stage_Pending || state.code == linkedCode || !CodeIsPlain( state.code ) )
+        return;
+    linkedCode = state.code;
+    std::string const url = options.linkUrl + "#code=" + state.code;
+    bool const opened = !plat::EnvSet( "RCLVA_NO_BROWSER" ) && plat::OpenUrl( url );
+    plat::Line( std::string( opened ? "browser    opened " : "browser    not opened " ) + url );
+}
+
+// Before the game is started: a device that is not verified yet opens the
+// page and waits for the player's click there, so that the game opens on
+// the server and never on a refusal. It does not wait for ever: after
+// link-wait seconds, or when there is nothing to wait for (withdrawn, the
+// authority silent), the game starts and is told how things stand.
+void AwaitVerification( Connector & connector, Options const & options, std::string & stateLine, std::string & linkedCode )
+{
+    double const begun = plat::Now();
+    double patience = 8;        // for the authority's first word
+    bool said = false;
+    std::vector< plat::Udp * > none;
+    while ( !plat::Interrupted() )
+    {
+        StatePtr const state = connector.agent.Get();
+        std::string const line = StateLine( *state );
+        if ( line != stateLine )
+            plat::Line( stateLine = line );
+        if ( state->stage == rclva::Agent::Stage_Verified || state->stage == rclva::Agent::Stage_Revoked ||
+             state->stage == rclva::Agent::Stage_NoKey )
+            return;
+        if ( state->stage == rclva::Agent::Stage_Pending )
+        {
+            OpenLinkOnce( options, *state, linkedCode );
+            patience = options.linkWait;
+            if ( !said )
+                plat::Line( "waiting    for the click in the browser before the game starts" );
+            said = true;
+        }
+        if ( plat::Now() - begun > patience )
+            return;
+        plat::Wait( none, 200 );
+    }
+}
+
 std::string StateLine( rclva::Agent::State const & state )
 {
     switch ( state.stage )
@@ -800,9 +853,15 @@ int Run( Options options )
         plat::Line( line.str() );
     }
 
+    std::string stateLine;
+    std::string linkedCode;     // the code the browser was last opened for
+    connector.linked = !options.linkUrl.empty();
+    if ( connector.linked && !options.client.empty() && options.linkWait > 0 )
+        AwaitVerification( connector, options, stateLine, linkedCode );
+
     plat::Process & client = connector.child;
     connector.onlyChild = !options.client.empty();
-    if ( !options.client.empty() )
+    if ( !options.client.empty() && !plat::Interrupted() )
     {
         std::ostringstream port, address;
         port << connector.listenPort;
@@ -815,9 +874,6 @@ int Run( Options options )
     }
 
     // --- the loop ---
-    std::string stateLine;
-    std::string linkedCode;     // the code the browser was last opened for
-    connector.linked = !options.linkUrl.empty();
     std::vector< unsigned char > buffer( rclva::MaxDatagram + 64 );
     double const begun = plat::Now();
     bool const clientStarted = client.handle != 0;
@@ -835,17 +891,7 @@ int Run( Options options )
         if ( line != stateLine )
             plat::Line( stateLine = line );
 
-        // Waiting to be verified, and there is a page for it: open it once per
-        // code, with the code behind '#', which a browser keeps to itself (it
-        // is not sent to the site's server or written to its log). The player
-        // confirms there with one click; nothing is typed.
-        if ( connector.linked && state->stage == rclva::Agent::Stage_Pending && state->code != linkedCode && CodeIsPlain( state->code ) )
-        {
-            linkedCode = state->code;
-            std::string const url = options.linkUrl + "#code=" + state->code;
-            bool const opened = !plat::EnvSet( "RCLVA_NO_BROWSER" ) && plat::OpenUrl( url );
-            plat::Line( std::string( opened ? "browser    opened " : "browser    not opened " ) + url );
-        }
+        OpenLinkOnce( options, *state, linkedCode );
         std::vector< std::string > const log = connector.agent.TakeLog();
         if ( options.verbose )
             for ( size_t i = 0; i < log.size(); ++i )
